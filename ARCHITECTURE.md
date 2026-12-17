@@ -92,7 +92,7 @@ R = vehicular carriageway, G = green (grass/park/garden), B = water. 0..255 anti
 - HUD: `app.hud.addButton({id,label,title,onClick})` (top-right column), `app.hud.setStatus(text)` (bottom centre), `app.hud.root()`.
 - Shared uniforms live in `src/engine/glsl.js` `U` (e.g. `U.uWind` = xy direction wind blows towards + z strength 0..1, `U.uRain`, `U.uWet`, `U.uNight`, `U.uTime`). `live/live.js` writes env-driven ones; `engine/lights.js` writes light ones.
 - All look tunables are in `src/engine/style.js`. Propose changes to the owner rather than hard-coding colours elsewhere.
-- Dev servers: each agent uses its OWN port (`npx vite --port <yours> --strictPort`, `PORT=<yours> node tools/shot.mjs out.png "query" [w h dsf]`).
+- Dev server: ONE shared Vite server runs on port 5173 (Vite allows only one per project; the owner keeps it running — never start or stop one yourself, never run `vite build` while others work). Screenshots: `node tools/shot.mjs out.png "query" [w h dsf]`. Other agents edit files at the same time: if a shot fails on a file you do not own, wait 30 s and retry.
   This sandbox has no GPU (software rendering, 3–8 fps): always force `?quality=high|medium|low` in tests.
 
 ## Budgets (enforced by `tools/budget.mjs`; mid-range phone target)
