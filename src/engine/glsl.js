@@ -12,6 +12,8 @@ export const U = {
   uFogCol: { value: new THREE.Vector3(0.96, 0.93, 0.86) }, uFog: { value: new THREE.Vector2(160, 1500) },
   uNight: { value: 0 }, uLit: { value: 0 }, uShopLit: { value: 0 }, uWet: { value: 0 }, uTime: { value: 0 },
   uPx: { value: 1 }, uInkW: { value: 1 },
+  uWind: { value: new THREE.Vector3(1, 0, 0.3) },   // xy = unit direction the wind blows TOWARDS (world x,z), z = strength 0..1 (live.js writes it)
+  uRain: { value: 0 },                               // 0..1 rain intensity (live.js writes it)
   uShadowMap: { value: null }, uShadowMat: { value: new THREE.Matrix4() }, uShadow: { value: 0 }, uShadowTexel: { value: 1 / 1024 },
 };
 export const pick = (...names) => Object.fromEntries(names.map(n => [n, U[n]]));

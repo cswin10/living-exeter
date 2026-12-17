@@ -7,8 +7,14 @@ import { makeSky } from './engine/sky.js';
 import * as lights from './engine/lights.js';
 import * as hud from './engine/hud.js';
 import { World } from './world/world.js';
-import * as env from './live/env.js';
-import * as player from './player/debugcam.js';
+import * as env from './live/live.js';
+import * as player from './player/player.js';
+import * as people from './life/people.js';
+import * as gulls from './life/gulls.js';
+import * as signs from './life/signs.js';
+import * as lamps from './life/lamps.js';
+import * as rain from './live/rain.js';
+import * as audio from './audio/audio.js';
 
 const query = new URLSearchParams(location.search);
 const canvas = document.getElementById('c');
@@ -26,17 +32,17 @@ app.quality.onChange = () => applySize(app);
 addEventListener('resize', () => applySize(app)); applySize(app);
 
 // update order matters: env -> player (sets focus) -> world (streams around focus) -> lights (uniforms + shadow) -> hud
-const modules = [env, player, app.world, lights, hud];
+const modules = [env, player, app.world, people, gulls, signs, lamps, rain, lights, audio, hud];
 
 async function start() {
   try { await app.world.load(); } catch (e) { fail('Could not load the city data (' + e.message + ').'); throw e; }
-  for (const m of [env, player, lights, hud]) m.init?.(app);
+  for (const m of [hud, env, player, people, gulls, signs, lamps, rain, lights, audio]) m.init?.(app);
   let readyFrames = 0, last = performance.now(), settled = 0;
   app.renderer.setAnimationLoop((now) => {
     const rawDt = (now - last) / 1000, dt = Math.min(rawDt, 0.1); last = now; app.time += dt; app.frame++;
     const info = app.renderer.info; info.reset();
     for (let i = app.later.length - 1; i >= 0; i--) if (app.later[i].at <= app.frame) app.later.splice(i, 1)[0].fn();
-    for (const m of modules) m.update(dt, app);
+    for (const m of modules) m.update?.(dt, app);
     app.renderer.render(app.scene, app.camera);
     const fs = app.frameStats; fs.calls = info.render.calls; fs.triangles = info.render.triangles;      // includes any shadow pass this frame
     if (app.frame < 90) app.quality.calibrate(rawDt);

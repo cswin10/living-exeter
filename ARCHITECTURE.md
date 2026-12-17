@@ -82,6 +82,19 @@ R = vehicular carriageway, G = green (grass/park/garden), B = water. 0..255 anti
   `?pos=x,z`, `?view=walk|city`, `?fps=1`, `?shot=1` (hide HUD).  `window.__ready` true after first full frame with near chunks loaded;
   `window.__app` = app; `window.__stats()` = {calls, triangles, geometries, textures, fps, quality, chunks}.
 
+### Module order (src/main.js — only the owner edits main.js)
+`hud, live, player, world, people, gulls, signs, lamps, rain, lights, audio`. Each lives in its own file; build yours without touching others'.
+- `app.player` (written by player/player.js): `{ x, y, z, heading (rad, 0 = north, clockwise), speed (m/s), mode:'walk'|'city',
+  stepCount (int, +1 per footstep), surface:'paving'|'road'|'grass'|'water', zoom (0 = eye level .. 1 = full city view) }`.
+  The player module also sets `app.focus` (Vector3 the world streams around) and `app.viewHeight`, and positions `app.camera`.
+- `app.world.surfaceAt(x,z)` -> `'paving'|'road'|'grass'|'water'` (from the ground coverage of loaded chunks; 'paving' if unknown).
+- `app.world.hiData()` -> loaded hi chunks `[{k,cx,cz,walk,labels,lamps,trees,landmarks}]` (see chunk json).
+- HUD: `app.hud.addButton({id,label,title,onClick})` (top-right column), `app.hud.setStatus(text)` (bottom centre), `app.hud.root()`.
+- Shared uniforms live in `src/engine/glsl.js` `U` (e.g. `U.uWind` = xy direction wind blows towards + z strength 0..1, `U.uRain`, `U.uWet`, `U.uNight`, `U.uTime`). `live/live.js` writes env-driven ones; `engine/lights.js` writes light ones.
+- All look tunables are in `src/engine/style.js`. Propose changes to the owner rather than hard-coding colours elsewhere.
+- Dev servers: each agent uses its OWN port (`npx vite --port <yours> --strictPort`, `PORT=<yours> node tools/shot.mjs out.png "query" [w h dsf]`).
+  This sandbox has no GPU (software rendering, 3–8 fps): always force `?quality=high|medium|low` in tests.
+
 ## Budgets (enforced by `tools/budget.mjs`; mid-range phone target)
 | | high | medium | low |
 |---|---|---|---|
