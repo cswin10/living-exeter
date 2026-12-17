@@ -3,16 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#f4ecdc">
 <title>Living Exeter</title>
 <style>
-  html,body{margin:0;height:100%;overflow:hidden;background:#111;font-family:system-ui,sans-serif}
-  canvas#c{display:block;width:100vw;height:100vh;touch-action:none}
-  #paper{position:fixed;inset:0;pointer-events:none;mix-blend-mode:multiply;display:none}
+  html,body{margin:0;height:100%;overflow:hidden;background:#f4ecdc;font-family:Georgia,serif;overscroll-behavior:none}
+  canvas#c{display:block;width:100vw;height:100vh;height:100dvh;touch-action:none;outline:none}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<canvas id="paper"></canvas>
-<script type="module" src="/src/main.js"></script>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>

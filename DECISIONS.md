@@ -20,3 +20,17 @@ Choices made without the owner present. Newest at the bottom. Each: what, why, h
    EA LiDAR *via* the Exeter-3D-City-Model repo (OGL v3). To switch: approve the hosts, then replace `tools/extract-solan.mjs`.
 8. **Landmarks are authored as code, baked to binaries**, in two levels of detail, and replace the OSM building(s) at their site.
 9. **Reference photos** (Wikimedia Commons) are viewed for checking only and are never committed or shipped.
+10. **OpenStreetMap comes via Overture Maps, not Overpass.** The Overpass server resets every connection from the build
+    sandbox. Overture's buildings, roads, water and land-use themes are OpenStreetMap data (ODbL) and sit on a public AWS
+    bucket we can reach (`tools/fetch-overture.py`, release 2026-12-16.0). Only features whose source is OpenStreetMap are used.
+    Consequence: shop and cafe names (OSM point features) are NOT in Overture, so signs currently show streets, named
+    buildings, parks, churches and bridges only. To add shops: run `node tools/fetch-osm.mjs` from a machine that can reach
+    overpass-api.de, then rebuild. Overture's own "places" theme was rejected: it is not OSM, includes businesses with no
+    premises, and could put wrong names on real buildings.
+11. **Auto quality steps up after three steady windows at the display's refresh interval** (not "< 12 ms", which can never
+    happen on a 60 Hz screen), with a growing back-off after a failed step up.
+12. **Open-Meteo refuses this sandbox** ("daily limit exceeded" for the shared address), so live weather could not be tested
+    here; the fallback ("typical for the month, not live", clearly labelled) is what runs in tests. No second provider was
+    added: the other free candidates either need a key or an identifying header a browser cannot send.
+13. **Stages 2, 3 and 4 are developed in parallel where their files do not overlap**, then tested and committed in stage order.
+14. **Street lamps are generated** along streets (OSM has almost none mapped here). They are scenery, not named places.

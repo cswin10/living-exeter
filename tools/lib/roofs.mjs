@@ -35,3 +35,21 @@ export function roofFor(ring) {
   } catch { /* fall back to flat */ }
   return { ring: r.map(p => [+p[0].toFixed(2), +p[1].toFixed(2)]), roof };
 }
+
+/** Straight skeleton of a polygon with holes. outer: CCW (positive ringArea), inners: CW. Open rings.
+ *  Returns { v:[[x,z,t]], p:[[i..]], maxT } or null when CGAL rejects the polygon or the result looks wrong. */
+export function skeleton(outer, inners = []) {
+  try {
+    const sk = SkeletonBuilder.buildFromPolygon([[...outer, outer[0]], ...inners.map(h => [...h, h[0]])]);
+    if (!sk || !sk.polygons?.length) return null;
+    let maxT = 0, x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const p of outer) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+    for (const v of sk.vertices) {
+      if (!Number.isFinite(v[0]) || !Number.isFinite(v[1]) || !Number.isFinite(v[2]) || v[2] < -1e-6) return null;
+      if (v[0] < x0 - 0.5 || v[0] > x1 + 0.5 || v[1] < z0 - 0.5 || v[1] > z1 + 0.5) return null;
+      if (v[2] > maxT) maxT = v[2];
+    }
+    if (maxT <= 0.05 || maxT > Math.min(x1 - x0, z1 - z0) / 2 + 0.5) return null;
+    return { v: sk.vertices, p: sk.polygons, maxT };
+  } catch { return null; }
+}
