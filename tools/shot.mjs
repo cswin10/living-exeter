@@ -1,0 +1,13 @@
+import { createRequire } from 'node:module'; import { execSync } from 'node:child_process';
+const { chromium } = createRequire(execSync('npm root -g').toString().trim() + '/')('playwright');
+const [,, out, query, w='1440', h='900', dsf='1'] = process.argv;
+const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const p = await b.newPage({ viewport: { width: +w, height: +h }, deviceScaleFactor: +dsf });
+p.on('console', m => { if (m.type() === 'error' || m.type()==='warning') console.log('[console]', m.text().slice(0, 400)); });
+p.on('pageerror', e => console.log('[pageerror]', e.message.slice(0, 600)));
+await p.goto('http://localhost:5173/?' + query);
+await p.waitForFunction('window.__ready === true', null, { timeout: 120000 });
+await p.waitForTimeout(500);
+await p.screenshot({ path: out });
+console.log(out, JSON.stringify(await p.evaluate('window.__info()')));
+await b.close();
