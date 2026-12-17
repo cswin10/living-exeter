@@ -7,7 +7,7 @@ import { PMTiles } from 'pmtiles';
 import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { PNG } from 'pngjs';
-import { toLocal, toLonLat, lon2tile, lat2tile, tile2lon, tile2lat } from './lib/geo.mjs';
+import { toLocal, toLonLat, lon2tile, lat2tile, tile2lon, tile2lat } from '../shared/geo.mjs';
 
 const SRC = '.cache/solan/site/data';
 const OUT = '.cache/extract';

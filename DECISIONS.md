@@ -1,0 +1,22 @@
+# Decisions log
+
+Choices made without the owner present. Newest at the bottom. Each: what, why, how to undo.
+
+1. **Style = B "Ink & Wash" + C's warm light and glowing windows** (owner's instruction). Implemented as one palette
+   (`shared/palette.mjs`, pale washes) with warm sun / cool shadow lighting and emissive windows.
+2. **Cheap outlines = baked edge attribute, not extra geometry.** Each triangle corner carries a "distance to a drawable edge"
+   value computed offline (`shared/edges.mjs`); the shader inks where it is near zero. Cost: 3 bytes per vertex, no extra draw
+   calls or triangles (the first prototype's outline geometry tripled the triangle count). Smooth silhouettes (e.g. round tree
+   crowns) get no line, so trees and people are drawn as hand-inked sprites/low-poly instead.
+3. **Everything heavy is baked offline** into binary chunks (256 m). Runtime only uploads buffers. Roofs, edges, façades are precomputed.
+4. **Windows and shopfronts are drawn procedurally in the shader** from per-wall metres (no textures): crisp at any distance,
+   per-building variation, per-window night lighting, no texture memory.
+5. **Ground (roads / grass / water) is a small coverage image per chunk** (256 px, 1 m) thresholded in the shader, with ink at the
+   boundaries. Much cheaper than road geometry or big painted textures, and it gives soft hand-drawn edges.
+6. **OpenStreetMap used from stage 1** rather than waiting for stage 5, to avoid building movement and collision twice.
+   Stage 5 then extends the area and adds streets/river polish.
+7. **Environment Agency LiDAR direct download is not reachable tonight.** It needs two more hosts approved
+   (environment.data.gov.uk and api.agrimetrics.co.uk) and approval needs the owner. So terrain and heights still come from
+   EA LiDAR *via* the Exeter-3D-City-Model repo (OGL v3). To switch: approve the hosts, then replace `tools/extract-solan.mjs`.
+8. **Landmarks are authored as code, baked to binaries**, in two levels of detail, and replace the OSM building(s) at their site.
+9. **Reference photos** (Wikimedia Commons) are viewed for checking only and are never committed or shipped.
