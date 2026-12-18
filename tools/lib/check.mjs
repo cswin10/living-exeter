@@ -23,7 +23,7 @@ export function checkWorld(dir = 'public/data') {
     let zeroN = 0;
     for (let i = 0; i < n; i++) {
       if (pm[i * 4] >= PALETTE.length) { fail(`${what}: palette index ${pm[i * 4]} out of range`); break; }
-      if (pm[i * 4 + 3] > 8) { fail(`${what}: kind ${pm[i * 4 + 3]} out of range`); break; }
+      if (pm[i * 4 + 3] > 11) { fail(`${what}: kind ${pm[i * 4 + 3]} out of range`); break; }
       if (!nrm[i * 3] && !nrm[i * 3 + 1] && !nrm[i * 3 + 2]) zeroN++;
       const y = m.origin[1] + pos[i * 3 + 1] * 0.02; if (y < -30 || y > 250) { fail(`${what}: vertex y ${y.toFixed(1)} out of range`); break; }
     }
@@ -55,6 +55,7 @@ export function checkWorld(dir = 'public/data') {
       if (!Array.isArray(j.walk) || !Array.isArray(j.labels) || !Array.isArray(j.lamps) || !Array.isArray(j.landmarks)) fail(`${f}: missing walk/labels/lamps/landmarks`);
       else {
         for (const w of j.walk) if (!w.kind || !(w.w > 0) || !Array.isArray(w.pts) || w.pts.length < 4 || w.pts.length % 2 || !w.pts.every(Number.isFinite)) { fail(`${f}: bad walk way ${w.id}`); break; }
+        if (j.dressing && (!Array.isArray(j.dressing) || j.dressing.length % 8 || !j.dressing.every(Number.isFinite) || j.dressing.some((v, i) => i % 8 === 0 && ![0, 1, 2].includes(v)))) fail(`${f}: bad dressing list`);
         for (const l of j.labels) if (typeof l.t !== 'string' || !l.t || !['street', 'place'].includes(l.kind) || ![l.x, l.y, l.z, l.ry].every(Number.isFinite) || (l.kind === 'place' && !l.placeId)) { fail(`${f}: bad label ${JSON.stringify(l)}`); break; }
         if (j.lamps.length % 3 || !j.lamps.every(Number.isFinite)) fail(`${f}: bad lamps`);
       }

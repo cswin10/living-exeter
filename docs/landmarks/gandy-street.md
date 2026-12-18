@@ -85,3 +85,11 @@ plain place-name signs only, no logos. Use blank or abstract hanging signs.
 - Not a wide shopping street: if a car would fit comfortably, it is too wide.
 - No real shop names, brands or logos.
 - Keep roofs dark grey slate, not red tile.
+
+## How it is modelled (loop 2)
+
+Preset `gandy` in `tools/lib/street-character.mjs`: plots 4.5–7 m; about two thirds red-brown brick and one third
+cream/white stucco over a painted shopfront in navy, teal, mustard, black, dark green or cream; white sash windows;
+grey setts with the smoother central strip; one blank hanging sign per plot; black wall lanterns about every 17 m;
+festoon bulb strings zig-zagging across. Which plot gets which colours is random but fixed, not a survey. Not modelled:
+the round-arched blue arcade `[05]`, ashlar piers, hanging baskets, bunting, A-boards, drain grates.

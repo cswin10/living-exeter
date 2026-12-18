@@ -17,6 +17,11 @@ export const PALETTE = [
   ['fascia_green', '#5f7f6a'], ['fascia_blue', '#56708f'], ['fascia_red', '#a5554a'], ['fascia_black', '#45464c'], ['fascia_cream', '#e9dfc5'], ['fascia_teal', '#5c8f92'],
   ['awning_stripe', '#d98a6a'], ['boat_hull', '#d6d9dc'], ['rope', '#b9a27c'], ['cobble', '#bdb5a6'], ['quay_stone', '#cfc6b3'],
   ['leaf', '#93bf7d'], ['leaf_dark', '#7fb07b'], ['hedge', '#86a878'], ['trunk', '#8f7763'], ['brick_dark', '#9a5f52'], ['render_ochre', '#e3c58a'], ['door_oak', '#5c4a3c'],
+  // -- street character (tools/lib/street-character.mjs). The eight shop_* entries are contiguous and in this order on purpose:
+  //    the facade shader picks a plot's painted shopfront as shop_navy + (seed & 7).
+  ['shop_navy', '#2b475d'], ['shop_teal', '#2f6a72'], ['shop_mustard', '#dfb740'], ['shop_black', '#2c2c30'],
+  ['shop_green', '#33594a'], ['shop_cream', '#ece3c8'], ['shop_red', '#8e3d35'], ['shop_grey', '#878b90'],
+  ['brick_deep', '#ad5d46'], ['brick_postwar', '#c6ad90'], ['portland', '#e9e5d8'],
 ];
 export const PALETTE_INDEX = Object.fromEntries(PALETTE.map(([k], i) => [k, i]));
 export const P = (name) => { const i = PALETTE_INDEX[name]; if (i === undefined) throw new Error('unknown palette key: ' + name); return i; };

@@ -16,6 +16,7 @@ import { loadOverture } from './lib/overture.mjs';
 import { MeshBuilder } from './lib/mesh.mjs';
 import { Mask } from './lib/raster.mjs';
 import { checkWorld } from './lib/check.mjs';
+import { STREETS, MAX_REACH, sectionFor, cutPlots, pickFront } from './lib/street-character.mjs';
 import {
   ringArea, ringBBox, pointInRing, pointInPoly, interiorPoint, distPointSeg, closestOnSeg, distToRing, simplifyRing, simplifyLine,
   earclip, triangulate, Grid, lineLength, pointAlong, clipLine, hash32, rng,
@@ -493,6 +494,57 @@ function prepare(b) {
   b.key = chunkKey(b.cx, b.cz);
 }
 for (const b of buildings) prepare(b);
+
+// ---- street character (tools/lib/street-character.mjs): walls that front a preset street are cut into plots, each with its
+// own front type, colours and seed. b.fronts: outer-ring edge index -> [{t0,t1,f}] pieces; `plots` feeds the street dressing.
+const plots = [];
+{ let nWalls = 0;
+  for (const b of buildings) {
+    if (b.cls.canopy || b.cls.small || b.cls.kind === 8 || b.roof === 'canopy') continue;
+    const ring = b.outer, n = ring.length, tag = new Array(n).fill(null), E = [];
+    for (let i = 0; i < n; i++) {
+      const a = ring[i], c = ring[(i + 1) % n], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz); E.push({ a, c, dx, dz, len });
+      if (len < 0.6 || sharedWith(b, a, c)) continue;
+      const nx = dz / len, nz = -dx / len, mx = (a[0] + c[0]) / 2, mz = (a[1] + c[1]) / 2; let best = null;
+      for (const s of wayGrid.query(mx - MAX_REACH, mz - MAX_REACH, mx + MAX_REACH, mz + MAX_REACH)) {
+        if (!s.w.name || !STREETS[s.w.name] || s.w.area) continue;
+        const cl = closestOnSeg(mx, mz, s.ax, s.az, s.bx, s.bz); if (cl.d < 0.3 || (best && cl.d >= best.d)) continue;
+        const sec = sectionFor(s.w.name, mx, mz); if (!sec || cl.d > sec.reach) continue;
+        if (((cl.x - mx) * nx + (cl.z - mz) * nz) / cl.d < 0.5) continue;                       // the wall must look at the street
+        const sl = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1; if (Math.abs(dx * (s.bx - s.ax) + dz * (s.bz - s.az)) / (len * sl) < 0.5) continue;   // and run along it
+        if ([0.3, 0.65].some(t => inBuilding(mx + nx * 0.5 + (cl.x - mx) * t, mz + nz * 0.5 + (cl.z - mz) * t))) continue;   // with nothing in between
+        best = { d: cl.d, sec, way: s.w };
+      }
+      tag[i] = best;
+      if (process.env.LX_CHAR_DEBUG && !best && len > 3) { const nw = nearestWay(mx, mz, 14, (w) => !!STREETS[w.name]); if (nw) { const sl = Math.hypot(nw.seg.bx - nw.seg.ax, nw.seg.bz - nw.seg.az) || 1;
+        console.log(`untagged ${b.id} kind${b.cls.kind} small${!!b.cls.small} mid ${mx.toFixed(0)},${mz.toFixed(0)} len ${len.toFixed(1)} d ${nw.d.toFixed(1)} face ${(((nw.x - mx) * nx + (nw.z - mz) * nz) / nw.d).toFixed(2)} par ${(Math.abs(dx * (nw.seg.bx - nw.seg.ax) + dz * (nw.seg.bz - nw.seg.az)) / (len * sl)).toFixed(2)} blocked ${[0.3, 0.65].some(t => inBuilding(mx + nx * 0.5 + (nw.x - mx) * t, mz + nz * 0.5 + (nw.z - mz) * t))}`); } }
+    }
+    if (!tag.some(Boolean)) continue;
+    let start = 0; for (let i = 0; i < n; i++) if (tag[i] && !tag[(i + n - 1) % n]) { start = i; break; }
+    b.fronts = new Map(); let biggest = null;
+    for (let k = 0; k < n;) {
+      const i0 = (start + k) % n; if (!tag[i0]) { k++; continue; }
+      const run = [i0]; k++;
+      while (k < n) { const j = (start + k) % n, pe = E[run[run.length - 1]], e = E[j];
+        if (!tag[j] || tag[j].sec !== tag[i0].sec || (pe.dx * e.dx + pe.dz * e.dz) / (pe.len * e.len) < 0.82) break; run.push(j); k++; }
+      const sec = tag[i0].sec, total = run.reduce((t, j) => t + E[j].len, 0), r = rng(b.num * 17 + i0 * 131 + 7);
+      const cuts = cutPlots(total, sec.plot, r);
+      // snap plot boundaries to nearby wall corners, so no plot ends in a sliver
+      const corners = []; { let d = 0; for (const j of run) { d += E[j].len; corners.push(d); } corners.pop(); }
+      for (let q = 1; q < cuts.length; q++) { const c = corners.find(v => Math.abs(v - cuts[q][0]) < 1.1); if (c !== undefined) { cuts[q][0] = c; cuts[q - 1][1] = c; } }
+      let prev = null, d0 = 0; const fs_ = cuts.map(() => { const f = pickFront(sec, r, prev, P); prev = f; return f; });
+      for (const j of run) { const e = E[j], d1 = d0 + e.len, pieces = [];
+        cuts.forEach(([c0, c1], q) => { const lo = Math.max(c0, d0), hi = Math.min(c1, d1); if (hi - lo < 0.05) return;
+          const t0 = (lo - d0) / e.len, t1 = (hi - d0) / e.len, f = fs_[q], nx = e.dz / e.len, nz = -e.dx / e.len;
+          pieces.push({ t0, t1, f });
+          const pl = { sec, way: tag[j].way, f, b, ax: e.a[0] + e.dx * t0, az: e.a[1] + e.dz * t0, cx: e.a[0] + e.dx * t1, cz: e.a[1] + e.dz * t1, nx, nz, len: hi - lo, plot: f };
+          plots.push(pl); if (!biggest || pl.len > biggest.len) biggest = pl; });
+        if (pieces.length) { b.fronts.set(j, pieces); nWalls++; } d0 = d1; }
+    }
+    if (biggest && b.area < 500) { b.wallPal = biggest.f.pal; b.shade = biggest.f.shade; }       // side and back walls follow the main front
+  }
+  log(`street character: ${plots.length} plot fronts on ${nWalls} walls (${Object.keys(STREETS).join(', ')})`);
+}
 log(`buildings: ${buildings.length} kept (${buildings.filter(b => b.blob).length} with LiDAR height) — gabled ${buildings.filter(b => b.roof === 'gabled').length}, hipped ${buildings.filter(b => b.roof === 'hipped').length}, flat ${buildings.filter(b => b.roof === 'flat').length}, canopy ${buildings.filter(b => b.roof === 'canopy').length}`);
 
 // =====================================================================================================================
@@ -502,7 +554,7 @@ const UP = [0, 1, 0];
 function meshBuilding(b, M) {
   const { yRef, wallBot, wallTop, eaveY, seed } = b, kind = b.cls.kind;
   // ---- walls
-  const rings = [b.outer, ...b.inners]; let face = 0;
+  const rings = [b.outer, ...b.inners], later = []; let face = 0;
   b.culled = new Set();
   for (const ring of rings) {
     let u = 0; const n = ring.length;
@@ -512,12 +564,32 @@ function meshBuilding(b, M) {
       const others = sharedWith(b, a, c);
       if (others && others.some(o => o.wallTop >= wallTop - 0.3 && o.wallBot <= wallBot + 2 && o.roof !== 'canopy') && b.roof !== 'canopy') { b.culled.add(ekey(a, c)); u += len; continue; }
       const nx = dz / len, nz = -dx / len, s = b.shade + ((hash32(b.num + face * 31) % 9) - 4);
+      const pieces = ring === b.outer && b.fronts && b.fronts.get(i);
+      if (pieces) { // street-character plots: same wall plane, own colours / seed / kind per plot, optional parapet or gable
+        for (const { t0, t1, f } of pieces) {
+          const p = [a[0] + dx * t0, a[1] + dz * t0], q = [a[0] + dx * t1, a[1] + dz * t1], top = wallTop + f.top, sp = f.shade + ((hash32(b.num + face * 31) % 7) - 3), u0 = u + len * t0, u1 = u + len * t1;
+          M.quad([p[0], wallBot, p[1]], [q[0], wallBot, q[1]], [q[0], top, q[1]], [p[0], top, p[1]], [nx, 0, nz], f.pal, f.kind, f.seed, [sp - 18, sp - 18, sp + 3, sp + 3],
+            [[u0, wallBot - yRef], [u1, wallBot - yRef], [u1, top - yRef], [u0, top - yRef]]);
+          if (top > eaveY + 0.15) later.push(() => M.quad([p[0], eaveY + 0.1, p[1]], [q[0], eaveY + 0.1, q[1]], [q[0], top, q[1]], [p[0], top, p[1]], [-nx, 0, -nz], f.pal, 0, seed, sp - 14));
+          const w = (t1 - t0) * len;
+          if (f.gable && w > 3.4 && w < 9.5) later.push(() => { // street-facing gable with a short roof running back into the building
+            const gh = Math.min(w * 0.55, 3.6), D = 4, m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], yA = top + gh, bk = (v) => [v[0] - nx * D, v[1] - nz * D], pb = bk(p), qb = bk(q), mb = bk(m);
+            M.tri([p[0], top, p[1]], [q[0], top, q[1]], [m[0], yA, m[1]], [nx, 0, nz], f.pal, f.kind, f.seed, sp + 2, [[u0, top - yRef], [u1, top - yRef], [(u0 + u1) / 2, yA - yRef]]);
+            M.tri([pb[0], top, pb[1]], [qb[0], top, qb[1]], [mb[0], yA, mb[1]], [-nx, 0, -nz], f.pal, 0, seed, sp - 14);
+            const sl = Math.hypot(w / 2, gh);
+            M.quad([p[0], top, p[1]], [pb[0], top, pb[1]], [mb[0], yA, mb[1]], [m[0], yA, m[1]], UP, b.roofPal, 5, seed, b.roofShade + 3, [[0, 0], [D, 0], [D, sl], [0, sl]]);
+            M.quad([qb[0], top, qb[1]], [q[0], top, q[1]], [m[0], yA, m[1]], [mb[0], yA, mb[1]], UP, b.roofPal, 5, seed, b.roofShade - 3, [[0, 0], [D, 0], [D, sl], [0, sl]]);
+          });
+        }
+        u += len; continue;
+      }
       M.quad([a[0], wallBot, a[1]], [c[0], wallBot, c[1]], [c[0], wallTop, c[1]], [a[0], wallTop, a[1]], [nx, 0, nz], b.wallPal, kind, seed, [s - 18, s - 18, s + 3, s + 3],
         [[u, wallBot - yRef], [u + len, wallBot - yRef], [u + len, wallTop - yRef], [u, wallTop - yRef]]);
       if (b.parapet) M.quad([a[0], eaveY + 0.1, a[1]], [c[0], eaveY + 0.1, c[1]], [c[0], wallTop, c[1]], [a[0], wallTop, a[1]], [-nx, 0, -nz], b.wallPal, 0, seed, s - 14);
       u += len;
     }
   }
+  for (const fn of later) fn();
   // ---- roof
   const rs = b.roofShade, RP = b.roofPal;
   if (b.roof === 'gabled') {
@@ -581,7 +653,7 @@ function meshBlock(b, M) { // LO: simplified footprint, flat top at mid-roof hei
 // 7. Chunk containers
 // =====================================================================================================================
 const chunks = new Map();
-for (let cz = CZ0; cz <= CZ1; cz++) for (let cx = CX0; cx <= CX1; cx++) chunks.set(`${cx}_${cz}`, { k: `${cx}_${cz}`, cx, cz, hi: new MeshBuilder(), lo: new MeshBuilder(), nB: 0, trees: [], colliders: [], walk: [], labels: [], lamps: [], landmarks: [] });
+for (let cz = CZ0; cz <= CZ1; cz++) for (let cx = CX0; cx <= CX1; cx++) chunks.set(`${cx}_${cz}`, { k: `${cx}_${cz}`, cx, cz, hi: new MeshBuilder(), lo: new MeshBuilder(), nB: 0, trees: [], colliders: [], walk: [], labels: [], lamps: [], dressing: [], landmarks: [] });
 const chunkAt = (x, z) => chunks.get(chunkKey(x, z));
 for (const b of buildings) { const c = chunks.get(b.key); meshBuilding(b, c.hi); meshBlock(b, c.lo); c.nB++; }
 log(`meshes: ${[...chunks.values()].reduce((s, c) => s + c.hi.tris, 0)} hi triangles, ${[...chunks.values()].reduce((s, c) => s + c.lo.tris, 0)} lo triangles`);
@@ -686,6 +758,7 @@ const LAMPS_SYNTHETIC = osmLamps.length < 200; let nLamps = 0;
   const add = (x, z) => { if (!inBBox(x, z)) return; lampGrid.insertBBox(x, z, x, z, [x, z]); chunkAt(x, z).lamps.push(r2(x), r2(hAt(x, z)), r2(z)); nLamps++; };
   for (const n of osmLamps) if (!near(n.x, n.z, 2)) add(n.x, n.z);
   if (LAMPS_SYNTHETIC) for (const w of ways) {
+    if (STREETS[w.name]?.some(s => s.lanterns)) continue;            // wall lanterns instead of posts (street dressing below)
     if (w.area || w.passage || !(w.kind === 'pedestrian' || (w.veh && w.kind !== 'service' && w.kind !== 'motorway' && w.kind !== 'motorway_link'))) continue;
     const L = lineLength(w.pts); let k = hash32(w.id) & 1;
     for (let d = Math.min(15, L / 2); d < L; d += 30, k++) {
@@ -696,6 +769,38 @@ const LAMPS_SYNTHETIC = osmLamps.length < 200; let nLamps = 0;
     }
   }
 }
+// ---- street dressing (street-character presets): blank hanging signs, wall lanterns, festoon strings.
+// chunk json `dressing`: flat list, 8 numbers per item [type, x, y, z, a, b, c, d] (see ARCHITECTURE.md).
+let nDress = [0, 0, 0];
+{ const pg = new Grid(16); for (const p of plots) pg.insertBBox(Math.min(p.ax, p.cx), Math.min(p.az, p.cz), Math.max(p.ax, p.cx), Math.max(p.az, p.cz), p);
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  const put = (type, x, y, z, a, b, c, d) => { const ch = inBBox(x, z) && chunkAt(x, z); if (!ch) return; ch.dressing.push(type, r2(x), r2(y), r2(z), r3(a), r3(b), r3(c), r3(d)); nDress[type]++; };
+  const hitWall = (x, z, dx, dz, maxD, sec) => { let best = null;      // nearest plot wall of this section along a ray
+    for (const p of pg.query(Math.min(x, x + dx * maxD), Math.min(z, z + dz * maxD), Math.max(x, x + dx * maxD), Math.max(z, z + dz * maxD))) { if (p.sec !== sec) continue;
+      const ex = p.cx - p.ax, ez = p.cz - p.az, den = dx * ez - dz * ex; if (Math.abs(den) < 1e-6) continue;
+      const t = ((p.ax - x) * ez - (p.az - z) * ex) / den, u = ((p.ax - x) * dz - (p.az - z) * dx) / den;
+      if (t > 0.3 && t < maxD && u >= 0.03 && u <= 0.97 && dx * p.nx + dz * p.nz < -0.3 && (!best || t < best.t)) best = { t, p, x: x + dx * t, z: z + dz * t }; }
+    return best; };
+  const signed = new Set();
+  for (const p of [...plots].sort((a, b) => b.len - a.len)) { const sg = p.sec.signs; if (!sg || p.len < 2.4 || signed.has(p.f)) continue; signed.add(p.f);
+    const r = rng(Math.round(p.ax * 37 + p.az * 91) + p.b.num), t = 0.22 + 0.56 * r(), x = p.ax + (p.cx - p.ax) * t, z = p.az + (p.cz - p.az) * t;
+    const board = r() < 0.5 ? p.f.shopPal : P(r() < 0.5 ? 'shop_black' : 'shop_cream');
+    put(0, x + p.nx * 0.04, hAt(x, z) + sg.h[0] + (sg.h[1] - sg.h[0]) * r(), z + p.nz * 0.04, Math.atan2(p.nx, p.nz), Math.floor(r() * 3), board, Math.floor(r() * 256)); }
+  for (const w of ways) { const secs = STREETS[w.name]; if (!secs || w.area) continue; const L = lineLength(w.pts);
+    const side = (p, s, sec) => hitWall(p.x, p.z, -p.tz * s, p.tx * s, sec.reach + 2, sec);
+    { let k = hash32(w.id) & 1; const every = Math.min(...secs.map(s => s.lanterns?.every || Infinity));
+      if (every < Infinity) for (let d = Math.min(5, L / 2); d < L; d += every, k++) { const p = pointAlong(w.pts, d), sec = sectionFor(w.name, p.x, p.z); if (!sec?.lanterns) continue;
+        const h = side(p, k & 1 ? 1 : -1, sec) || side(p, k & 1 ? -1 : 1, sec); if (!h) continue;
+        put(1, h.x + h.p.nx * 0.04, hAt(h.x, h.z) + sec.lanterns.h, h.z + h.p.nz * 0.04, Math.atan2(h.p.nx, h.p.nz), sec.lanterns.h, 0, hash32(w.id + Math.round(d)) & 255); } }
+    { const every = Math.min(...secs.map(s => s.festoon?.every || Infinity)); let prev = null, k = hash32(w.id * 3) & 1;
+      if (every < Infinity) for (let d = Math.min(4, L / 2); d < L; d += every, k++) { const p = pointAlong(w.pts, d), sec = sectionFor(w.name, p.x, p.z); if (!sec?.festoon) { prev = null; continue; }
+        const h = side(p, k & 1 ? 1 : -1, sec); if (!h) { prev = null; continue; }
+        const q = { x: h.x + h.p.nx * 0.05, z: h.z + h.p.nz * 0.05, y: Math.min(hAt(h.x, h.z) + sec.festoon.h, h.p.b.wallTop + h.p.f.top - 0.4) };
+        if (prev) { const span = Math.hypot(q.x - prev.x, q.z - prev.z); if (span > 2.5 && span < 18) put(2, prev.x, prev.y, prev.z, q.x, q.y, q.z, 0.045 + 0.03 * ((hash32(w.id + k) & 255) / 255)); }
+        prev = q; } }
+  }
+}
+log(`dressing: ${nDress[0]} hanging signs, ${nDress[1]} wall lanterns, ${nDress[2]} festoon strings`);
 log(`lamps: ${nLamps} (${osmLamps.length} mapped in OSM${LAMPS_SYNTHETIC ? ', rest generated along streets' : ''})`);
 
 for (const w of ways) { if (!w.walk) continue;
@@ -778,8 +883,10 @@ const boxHit = (b, x0, z0, x1, z1, pad = 0) => b[2] + pad > x0 && b[0] - pad < x
 for (const p of [...greenPolys, ...residentialPolys, ...pavingPolys]) p.bbox = ringBBox(p.outer);
 for (const w of ways) w.bbox = ringBBox(w.pts);
 for (const l of waterLines) l.bbox = ringBBox(l.pts);
-function rasterGround(x0, z0, W, H, s) { // -> {R,G,B} masks covering [x0, x0+W*s) x [z0, z0+H*s)
+const settWays = ways.filter(w => !w.area && STREETS[w.name]?.some(s => s.setts)).map(w => ({ w, st: STREETS[w.name].find(s => s.setts).setts }));
+function rasterGround(x0, z0, W, H, s) { // -> {R,G,B} masks covering [x0, x0+W*s) x [z0, z0+H*s); S/T = stone setts / their smooth central strip
   const x1 = x0 + W * s, z1 = z0 + H * s, R = new Mask(W, H, x0, z0, s), G = new Mask(W, H, x0, z0, s), B = new Mask(W, H, x0, z0, s);
+  let S = null, T = null, sx = 0, sz = 0;
   const hit = (b, pad = 0) => boxHit(b, x0, z0, x1, z1, pad);
   const lw = ways.filter(w => hit(w.bbox, w.hw + 3));
   if (INFER_GARDENS) for (const p of residentialPolys) if (hit(p.bbox)) G.fillRings([p.outer, ...p.inners], 1);
@@ -793,16 +900,22 @@ function rasterGround(x0, z0, W, H, s) { // -> {R,G,B} masks covering [x0, x0+W*
   for (const w of lw) if (!w.veh && !w.area) G.line(w.pts, w.hw, 0); // footpaths and pedestrian streets are paving
   for (const w of lw) if (w.veh && !w.area) { R.line(w.pts, w.hw, 1); G.line(w.pts, w.hw, 0); B.line(w.pts, w.hw, 0); }
   for (let i = 0; i < W * H; i++) if (B.d[i]) G.d[i] = 0;
-  return { R, G, B };
+  for (const { w, st } of settWays) if (hit(w.bbox, st.half)) { S ||= new Mask(W, H, x0, z0, s); T ||= new Mask(W, H, x0, z0, s);
+    S.line(w.pts, st.half, 1); if (st.strip > 0) T.line(w.pts, st.strip / 2, 1);
+    for (const l of clipLine(w.pts, x0, z0, x1, z1)) for (let i = 1; i < l.length; i++) { let dx = l[i][0] - l[i - 1][0], dz = l[i][1] - l[i - 1][1]; if (dx < 0) { dx = -dx; dz = -dz; } sx += dx; sz += dz; } }
+  if (S) for (let i = 0; i < W * H; i++) if (R.d[i] || G.d[i] || B.d[i]) S.d[i] = T.d[i] = 0;
+  return { R, G, B, S, T, settAngle: S ? Math.atan2(sz, sx) : null };
 }
 fs.mkdirSync(`${OUT}/chunks`, { recursive: true }); fs.mkdirSync(`${OUT}/ground`, { recursive: true });
 for (const d of ['chunks', 'ground']) for (const f of fs.readdirSync(`${OUT}/${d}`)) if (!chunks.has(f.split('.')[0])) fs.rmSync(`${OUT}/${d}/${f}`);
 const stats = [];
 for (const c of chunks.values()) {
-  const { R, G, B } = rasterGround(c.cx * CHUNK - MARGIN, c.cz * CHUNK - MARGIN, PX * SS, PX * SS, SUB);
+  const { R, G, B, S, T, settAngle } = rasterGround(c.cx * CHUNK - MARGIN, c.cz * CHUNK - MARGIN, PX * SS, PX * SS, SUB);
   const r = R.down(SS), g = G.down(SS), b = B.down(SS), png = new PNG({ width: PX, height: PX });
-  for (let i = 0; i < PX * PX; i++) { png.data[i * 4] = r[i]; png.data[i * 4 + 1] = g[i]; png.data[i * 4 + 2] = b[i]; png.data[i * 4 + 3] = 255; }
-  c.png = PNG.sync.write(png, { colorType: 2, deflateLevel: 9 });
+  // alpha (only in chunks that have setts; otherwise the PNG stays RGB): 255 = none, 175 = stone setts, 95 = their smooth central strip
+  const st = S && S.down(SS), tt = S && T.down(SS); c.setts = st && st.some(v => v > 0) ? +settAngle.toFixed(3) : null;
+  for (let i = 0; i < PX * PX; i++) { png.data[i * 4] = r[i]; png.data[i * 4 + 1] = g[i]; png.data[i * 4 + 2] = b[i]; png.data[i * 4 + 3] = c.setts !== null ? 255 - Math.round((st[i] + tt[i]) * 80 / 255) : 255; }
+  c.png = PNG.sync.write(png, { colorType: c.setts !== null ? 6 : 2, deflateLevel: 9 });
   fs.writeFileSync(`${OUT}/ground/${c.k}.png`, c.png);
 }
 log('ground PNGs written');
@@ -818,8 +931,8 @@ for (const c of chunks.values()) {
   const gh = groundGrid(c.cx, c.cz, 65, 4), yMid = Math.round((Math.min(...gh) + Math.max(...gh)) / 2);
   const origin = [c.cx * CHUNK + CHUNK / 2, yMid, c.cz * CHUNK + CHUNK / 2];
   const hi = c.hi.finish('buildings', origin), lo = c.lo.finish('blocks', origin);
-  const hiBin = packChunk({ v: 1, cx: c.cx, cz: c.cz, meshes: [hi.desc], ground: { n: 65, step: 4, heights: 'ground_h' }, trees: 'trees', colliders: 'colliders',
-    walk: c.walk, labels: c.labels, lamps: c.lamps, landmarks: c.landmarks },
+  const hiBin = packChunk({ v: 1, cx: c.cx, cz: c.cz, meshes: [hi.desc], ground: { n: 65, step: 4, heights: 'ground_h', ...(c.setts !== null ? { setts: c.setts } : {}) }, trees: 'trees', colliders: 'colliders',
+    walk: c.walk, labels: c.labels, lamps: c.lamps, dressing: c.dressing, landmarks: c.landmarks },
   { ...hi.buffers, ground_h: gh, trees: Float32Array.from(c.trees), colliders: Float32Array.from(c.colliders) });
   const loBin = packChunk({ v: 1, cx: c.cx, cz: c.cz, meshes: [lo.desc], ground: { n: 17, step: 16, heights: 'ground_h' } }, { ...lo.buffers, ground_h: groundGrid(c.cx, c.cz, 17, 16) });
   fs.writeFileSync(`${OUT}/chunks/${c.k}.hi.bin`, hiBin); fs.writeFileSync(`${OUT}/chunks/${c.k}.lo.bin`, loBin);

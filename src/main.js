@@ -13,6 +13,7 @@ import * as people from './life/people.js';
 import * as gulls from './life/gulls.js';
 import * as signs from './life/signs.js';
 import * as lamps from './life/lamps.js';
+import * as dressing from './life/dressing.js';
 import * as rain from './live/rain.js';
 import * as audio from './audio/audio.js';
 
@@ -32,11 +33,11 @@ app.quality.onChange = () => applySize(app);
 addEventListener('resize', () => applySize(app)); applySize(app);
 
 // update order matters: env -> player (sets focus) -> world (streams around focus) -> lights (uniforms + shadow) -> hud
-const modules = [env, player, app.world, people, gulls, signs, lamps, rain, lights, audio, hud];
+const modules = [env, player, app.world, people, gulls, signs, lamps, dressing, rain, lights, audio, hud];
 
 async function start() {
   try { await app.world.load(); } catch (e) { fail('Could not load the city data (' + e.message + ').'); throw e; }
-  for (const m of [hud, env, player, people, gulls, signs, lamps, rain, lights, audio]) m.init?.(app);
+  for (const m of [hud, env, player, people, gulls, signs, lamps, dressing, rain, lights, audio]) m.init?.(app);
   let readyFrames = 0, last = performance.now(), settled = 0;
   app.renderer.setAnimationLoop((now) => {
     const rawDt = (now - last) / 1000, dt = Math.min(rawDt, 0.1); last = now; app.time += dt; app.frame++;

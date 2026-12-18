@@ -63,3 +63,9 @@ Choices made without the owner present. Newest at the bottom. Each: what, why, h
     start point, first load measures 1065 KB with all eight landmarks, so the looser budget was not needed.
     Budget run of 18 Dec (all tiers, three views each): every budget met; worst case 92 draw calls and 146k triangles
     in the brief moment the shadow map redraws on the high tier, 54 MB of textures, 42 MB heap, 177 KB of JavaScript.
+27. **Named streets get a "character preset"** (`tools/lib/street-character.mjs`), written from photo-based fact sheets in
+    `docs/landmarks/`: plot widths, wall materials, shopfront colours, and street dressing (blank hanging signs, wall
+    lanterns, festoon bulbs, stone setts). Building outlines and heights stay real; the fronts are still generated, so
+    this is the right *mix* for each street, not a survey. In particular the timber-framed fronts on the High Street are
+    not at their true addresses. No text, names or logos are added. Done for Gandy Street, High Street (west and
+    post-war east, split at the Bedford Street junction, an approximation), Cathedral Yard and Cathedral Close.

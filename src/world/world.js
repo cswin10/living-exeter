@@ -152,13 +152,13 @@ export class World {
     const gj = json.ground; let gmesh = null;
     if (gj) {
       const h = get(gj.heights).slice(); rec.ground = { h, n: gj.n, step: gj.step };
-      const mat = groundMaterial(c.cover || blankCover(), c.cx, c.cz); c.mats.push(mat);
+      const mat = groundMaterial(c.cover || blankCover(), c.cx, c.cz, gj.setts); c.mats.push(mat);
       gmesh = new THREE.Mesh(groundGeometry(c.cx, c.cz, gj.n, gj.step, h), mat); gmesh.matrixAutoUpdate = false; gmesh.userData.ground = true; group.add(gmesh);
     }
     if (level === 'hi') {
       const cols = json.colliders ? get(json.colliders)?.slice() : null, trees = json.trees ? get(json.trees)?.slice() : null;
       rec.colliders = cols;
-      rec.data = { k: c.k, cx: c.cx, cz: c.cz, walk: json.walk || [], labels: json.labels || [], lamps: json.lamps || [], trees, landmarks: json.landmarks || [] };
+      rec.data = { k: c.k, cx: c.cx, cz: c.cz, walk: json.walk || [], labels: json.labels || [], lamps: json.lamps || [], dressing: json.dressing || [], trees, landmarks: json.landmarks || [] };
       if (trees?.length) {
         const hAt = (x, z) => bilinear(rec.ground.h, rec.ground.n, rec.ground.n, (x - c.x) / rec.ground.step, (z - c.z) / rec.ground.step);
         rec.trees = makeTrees(trees, rec.ground ? hAt : (x, z) => this.heightAt(x, z), gmesh ? gmesh.geometry.boundingBox : new THREE.Box3(new THREE.Vector3(c.x, 0, c.z), new THREE.Vector3(c.x + CH, 60, c.z + CH)));

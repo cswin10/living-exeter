@@ -5,12 +5,13 @@ import { COMMON_UNIFORMS, COMMON_VERT, COMMON_FRAG } from '../engine/glsl.js';
 import { STYLE } from '../engine/style.js';
 
 const V3 = (a) => new THREE.Vector3(...a);
+const SETTS = [0.64, 0.63, 0.61];   // grey stone setts (Gandy Street sheet #8d8a86, lifted to a wash). TODO owner: move to STYLE.ground
 const GU = { uPaving: { value: V3(STYLE.ground.paving) }, uRoad: { value: V3(STYLE.ground.road) }, uGrass: { value: V3(STYLE.ground.grass) },
-  uWater: { value: V3(STYLE.ground.water) }, uGrassInk: { value: V3(STYLE.ground.grassInk) }, uWaterInk: { value: V3(STYLE.ground.waterInk) } };
+  uWater: { value: V3(STYLE.ground.water) }, uSetts: { value: V3(SETTS) }, uGrassInk: { value: V3(STYLE.ground.grassInk) }, uWaterInk: { value: V3(STYLE.ground.waterInk) } };
 
 const VERT = /* glsl */`
 varying vec3 vN; varying vec2 vG;
-uniform vec4 uChunk;   // min x, min z, 1/260, skirt drop
+uniform vec4 uChunk;   // min x, min z, 1/260, direction (radians) of this chunk's sett-paved street
 ${COMMON_VERT}
 void main() {
   vec3 p = (modelMatrix * vec4(position, 1.0)).xyz; vN = normal; worldOut(p, normal);
@@ -19,13 +20,14 @@ void main() {
 }`;
 const FRAG = /* glsl */`
 ${COMMON_FRAG}
-uniform sampler2D uCover; uniform vec3 uPaving, uRoad, uGrass, uWater, uGrassInk, uWaterInk;
+uniform sampler2D uCover; uniform vec3 uPaving, uRoad, uGrass, uWater, uGrassInk, uWaterInk, uSetts; uniform vec4 uChunk;
 varying vec3 vN; varying vec2 vG;
 void main() {
   vec3 n = normalize(vN); vec2 p2 = vWp.xz;
   float far = smoothstep(60.0, 500.0, vDist);
   float n1 = vnoise(p2 * 0.19), n2 = vnoise(p2 * 1.1 + 7.0), nw = vnoise(p2 * 0.31);
-  vec3 cv = texture2D(uCover, vG + (vec2(nw, 1.0 - nw) - 0.5) * (0.7 / 260.0)).rgb;      // hand-wobbled boundaries (~0.5 m)
+  vec4 cv4 = texture2D(uCover, vG + (vec2(nw, 1.0 - nw) - 0.5) * (0.7 / 260.0)); vec3 cv = cv4.rgb;      // hand-wobbled boundaries (~0.5 m)
+  float sett = (1.0 - texture2D(uCover, vG).a) * 3.1875;                                                    // alpha: 0 none, 1 stone setts, 2 their smooth central strip
   vec3 fw = max(fwidth(cv), vec3(1e-4)), d = (cv - 0.5) / fw;                              // signed pixels from each boundary
   vec3 m = clamp(d + 0.5, 0.0, 1.0);
   float mpp = max(fwidth(vWp.x), fwidth(vWp.z));                                           // ground metres per pixel
@@ -34,7 +36,20 @@ void main() {
   // -- washes
   vec3 base = mix(uPaving * (0.97 + 0.05 * n2), uRoad * (0.95 + 0.07 * nw), m.r);
   float inkA = 0.0; vec3 inkCol = uInk;
-  if (hard * (1.0 - m.r) > 0.01 && mpp < 0.09) {                                           // paving: faint, broken flagstone joints close to the eye
+  if (sett > 0.02) {                                                                       // stone setts in rows across the lane, smoother slabs down the middle
+    float sm = smoothstep(0.35, 0.65, sett) * (1.0 - m.r) * hard, strip = smoothstep(1.4, 1.6, sett);
+    float ca = cos(uChunk.w), sa = sin(uChunk.w); vec2 q = vec2(ca * p2.x + sa * p2.y, -sa * p2.x + ca * p2.y);    // q.x along the street, q.y across
+    vec2 cell = mix(vec2(0.17, 0.27), vec2(0.5, 0.8), strip);
+    vec2 pj = vec2(q.x / cell.x, q.y / cell.y + 0.5 * floor(q.x / cell.x)), pf = fwidth(pj), id = floor(pj);
+    float tone = hash12(id + 3.0), near = 1.0 - smoothstep(0.03, 0.12, mpp);
+    vec3 sc = uSetts * mix(1.0, 1.07, strip) * (0.94 + 0.1 * nw) * mix(1.0, 0.93 + 0.14 * tone, near * (1.0 - 0.5 * strip));
+    sc = mix(sc, sc * vec3(1.05, 0.99, 0.93), smoothstep(0.5, 0.8, n2));                    // warmer brown-grey patches
+    base = mix(base, sc, sm);
+    vec2 pl = smoothstep(vec2(0.44) - pf, vec2(0.44), abs(fract(pj) - 0.5));
+    float joints = max(pl.x * 0.9, pl.y * 0.6) * (0.5 + 0.5 * smoothstep(0.3, 0.6, vnoise(q * 1.3)));
+    float edge2 = 1.0 - smoothstep(0.0, 0.05, abs(sett - 1.5));                             // a thin line along the edges of the central strip
+    inkA = max(joints * 0.4 * (1.0 - smoothstep(0.1, 0.42, max(pf.x, pf.y))), edge2 * 0.07 * (1.0 - smoothstep(0.05, 0.3, mpp))) * sm;
+  } else if (hard * (1.0 - m.r) > 0.01 && mpp < 0.09) {                                    // paving: faint, broken flagstone joints close to the eye
     vec2 pj = p2 / vec2(1.2, 0.8) + vec2(0.5 * floor(p2.y / 0.8), 0.0), pf = fwidth(pj);
     vec2 pl = smoothstep(vec2(0.465) - pf, vec2(0.465), abs(fract(pj) - 0.5));
     inkA = max(pl.x, pl.y) * smoothstep(0.45, 0.7, vnoise(p2 * 0.55 + 9.0)) * (1.0 - smoothstep(0.02, 0.09, mpp)) * 0.16 * (1.0 - m.r) * hard;
@@ -75,9 +90,9 @@ void main() {
 }`;
 
 /** Material for one chunk's ground (the program is shared; only the coverage texture + chunk rect differ). */
-export function groundMaterial(tex, cx, cz) {
+export function groundMaterial(tex, cx, cz, settAngle = 0) {
   return new THREE.ShaderMaterial({ name: 'ground', vertexShader: VERT, fragmentShader: FRAG, defines: {},
-    uniforms: { ...COMMON_UNIFORMS, ...GU, uCover: { value: tex }, uChunk: { value: new THREE.Vector4(cx * 256, cz * 256, 1 / 260, 0) } } });
+    uniforms: { ...COMMON_UNIFORMS, ...GU, uCover: { value: tex }, uChunk: { value: new THREE.Vector4(cx * 256, cz * 256, 1 / 260, settAngle || 0) } } });
 }
 let blank = null;
 export function blankCover() { // all paving, used until (or if never) the PNG arrives

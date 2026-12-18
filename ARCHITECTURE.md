@@ -114,3 +114,20 @@ Auto quality starts at medium, steps down when the 2 s average frame time > 22 m
 - Extra URL options: `?yaw=`, `?zoom=0..1`, `?h=` (city height), `?speed=N`.
 - Test pages should stub `/@vite/client` (see `tools/playtest-walk.mjs`): Vite reloads the page whenever any file is edited.
 - `app.busyness` (0..1, people.js), `app.gulls` (0..1, gulls.js), `app.peopleCount`.
+
+## Additions: street character (loop 2)
+- **Presets** live in `tools/lib/street-character.mjs`, keyed by the street's OSM name: `STREETS[name] = [section, ...]` (plot widths,
+  weighted front types with wall and shopfront palette keys, and dressing: signs, lanterns, festoons, setts). `build-world.mjs` tags every
+  building wall that faces a preset street, cuts long frontages into plots and gives each plot its own `pm`. Add a street = add a table entry.
+- **New wall kinds** (`pm.kind`): `9` town front (painted timber shopfront, white sash windows above) · `10` timber-framed front
+  (black framing, leaded window bands; also drawn on its street gable) · `11` post-war range (wide regular windows, pale band over shops).
+  For kinds 9-11 the `seed` byte is structured: bits 0-2 = shopfront/door colour (`shop_navy` + n in the palette, eight contiguous entries),
+  bit 3 = brick (broken course strokes), bits 4-6 = variety, bit 7 = house (no shopfront; windows to the ground and one door).
+- **hi chunk json `dressing`**: flat list, 8 numbers per item `[type, x, y, z, a, b, c, d]` (world metres): `0` blank hanging sign
+  (a = heading of the wall normal `atan2(nx, nz)`, b = shape 0 round / 1 square / 2 tall, c = palette index, d = seed) · `1` wall lantern
+  (a = heading, b = height above ground, d = seed) · `2` festoon string from (x,y,z) to (a,b,c), d = sag as a share of the span.
+  Exposed as `dressing` on each `world.hiData()` entry; drawn by `src/life/dressing.js` (3 draw calls: solids, festoons, glow).
+- **Setts**: in chunks that have them the ground PNG is RGBA. Alpha 255 = none, 175 = stone setts, 95 = their smooth central strip
+  (R, G, B unchanged; chunks without setts stay RGB). `ground.setts` in the hi chunk json = direction of the sett-paved street
+  (radians, `atan2(dz, dx)`), so rows run across it.
+- Module order is now `..., signs, lamps, dressing, rain, ...`.
