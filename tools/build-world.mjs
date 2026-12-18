@@ -829,7 +829,7 @@ for (const c of chunks.values()) {
 { const step = 16, nx = (BBOX.x1 - BBOX.x0) / step + 1, nz = (BBOX.z1 - BBOX.z0) / step + 1, h = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = Math.round(HG[j * 4 * NX + i * 4] * 100) / 100;
   fs.writeFileSync(`${OUT}/heights.bin`, Buffer.from(h.buffer));
-  const spawn = { x: -78, z: -8 }, look = { x: -52, z: 0 };
+  const spawn = { x: -108, z: -16 }, look = { x: -52, z: 2 };   // far enough back on the Green to take in the whole west front
   const manifest = {
     v: 1, origin: { lon: ORIGIN.lon, lat: ORIGIN.lat }, chunk: CHUNK, bbox: BBOX, chunks: manifestChunks,
     // lookAt is authoritative. heading = atan2(dx, dz) towards lookAt: radians about +y, 0 = facing +z (south), +pi/2 = facing +x (east).

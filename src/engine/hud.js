@@ -13,6 +13,8 @@ const css = `
 #hud-buttons .chip{position:static;font-family:Georgia,serif;font-size:13px}
 #hud-status{position:absolute;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(250,246,236,.82);border-radius:8px;padding:4px 10px;font:13px Georgia,serif;white-space:nowrap;max-width:70vw;overflow:hidden;text-overflow:ellipsis}
 #hud-status:empty{display:none}
+@media (max-width:640px){#hud-status{bottom:calc(50px + env(safe-area-inset-bottom));max-width:92vw;white-space:normal;text-align:center}}
+@media (pointer:coarse){#hud .chip{padding:9px 13px} #hud-buttons{gap:8px}}
 #hud-credits h2{margin:0 0 8px;font-size:18px} #hud-credits li{margin:5px 0} #hud-credits ul{padding-left:18px;margin:0 0 10px}
 #hud-credits button{font:inherit;background:none;border:1px solid #3a2c26;border-radius:6px;padding:3px 12px;cursor:pointer}`;
 
