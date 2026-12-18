@@ -16,6 +16,6 @@ export function update(dt, app) {
     water = Math.min(1, hit / 9);
   }
   const city = p.mode === 'city';
-  sound.update(dt, { wind: (e.wind?.speed ?? 3) * (city ? 1.5 : 1), rain: e.rain ?? 0, water: city ? 0 : water, night: e.night ?? 0, outdoors: 1, gulls: Math.min(1, 0.25 + water * 1.2) });
+  sound.update(dt, { wind: (e.wind?.speed ?? 3) * (city ? 1.5 : 1), rain: e.rain ?? 0, water: city ? 0 : water, night: e.night ?? 0, outdoors: 1, gulls: app.gulls ?? Math.min(1, 0.25 + water * 1.2) });
   if (p.stepCount !== undefined && p.stepCount !== lastStep) { lastStep = p.stepCount; if (!city) sound.step((e.wet ?? 0) > 0.5 && p.surface !== 'grass' ? 'wet' : p.surface === 'grass' ? 'grass' : 'paving'); }
 }

@@ -87,12 +87,28 @@ export function blankCover() { // all paving, used until (or if never) the PNG a
 export async function loadCover(url) {
   const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status);
   const bmp = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-  const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.premultiplyAlpha = false;
+  const t = new THREE.Texture(bmp); t.userData.classes = coverClasses(bmp); t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.premultiplyAlpha = false;
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true;
   t.needsUpdate = true; t.userData.bytes = bmp.width * bmp.height * 4 * 1.34;
   t.onUpdate = () => { bmp.close?.(); };
   return t;
 }
+
+/** CPU copy of the coverage as surface classes (0 paving, 1 road, 2 grass, 3 water; road wins over water = bridges), 1 byte per texel,
+ *  for world.surfaceAt (walking, footsteps, sound). Decoded once at load; freed with the texture. */
+let cvs = null;
+function coverClasses(bmp) {
+  try {
+    const w = bmp.width, h = bmp.height;
+    if (!cvs) cvs = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+    if (cvs.width !== w || cvs.height !== h) { cvs.width = w; cvs.height = h; }
+    const g = cvs.getContext('2d', { willReadFrequently: true }); g.globalCompositeOperation = 'copy'; g.drawImage(bmp, 0, 0);
+    const d = g.getImageData(0, 0, w, h).data, out = new Uint8Array(w * h);
+    for (let i = 0, o = 0; o < out.length; i += 4, o++) out[o] = d[i] > 127 ? 1 : d[i + 2] > 127 ? 3 : d[i + 1] > 127 ? 2 : 0;
+    return { w, h, c: out };
+  } catch (e) { return null; }
+}
+export const SURFACES = ['paving', 'road', 'grass', 'water'];
 
 /** Heightfield -> mesh with a skirt (hides cracks between hi and lo neighbours). heights: Float32Array n*n, world y. */
 export function groundGeometry(cx, cz, n, step, heights) {

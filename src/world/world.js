@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { unpackChunk } from '../../shared/chunkfile.mjs';
 import { inkMesh } from '../engine/ink.js';
-import { groundGeometry, groundMaterial, loadCover, blankCover } from './ground.js';
+import { groundGeometry, groundMaterial, loadCover, blankCover, SURFACES } from './ground.js';
 import { makeTrees, setTreeDensity, treeTextureBytes } from './trees.js';
 import { Colliders } from './colliders.js';
 
@@ -46,6 +46,33 @@ export class World {
   move(x0, z0, x1, z1, r = 0.35) { return this.colliders.move(x0, z0, x1, z1, r); }
   /** Inside the built area and not inside/against a wall. (Water edges are baked as collider segments.) */
   isWalkable(x, z, r = 0.3) { return this.chunks.has(Math.floor(x / CH) + '_' + Math.floor(z / CH)) && !this.colliders.collide(x, z, r).hit; }
+  /** 'paving' | 'road' | 'grass' | 'water' from the ground coverage of loaded chunks ('paving' when unknown). */
+  surfaceAt(x, z) { return SURFACES[this.surfaceClass(x, z)]; }
+  surfaceClass(x, z) {
+    const c = this.chunks.get(Math.floor(x / CH) + '_' + Math.floor(z / CH)), m = c?.cover?.userData.classes; if (!m) return 0;
+    const i = Math.min(m.w - 1, Math.max(0, Math.floor((x - c.x + 2) / 260 * m.w))), j = Math.min(m.h - 1, Math.max(0, Math.floor((z - c.z + 2) / 260 * m.h)));
+    return m.c[j * m.w + i];
+  }
+  /** Is (x,z) inside the mapped area (a chunk exists there)? */
+  inArea(x, z) { return this.chunks.has(Math.floor(x / CH) + '_' + Math.floor(z / CH)); }
+  /** True once everything solid around (x,z) is loaded: the hi chunk (walls) and any landmark standing within `pad` metres. Walking waits for this. */
+  collidersReady(x, z, pad = 4) {
+    const c = this.chunks.get(Math.floor(x / CH) + '_' + Math.floor(z / CH)); if (!c) return false;
+    if (!c.hi?.active && !this.failed.has(c.k)) return false;
+    for (const l of this.landmarks) if (l.hi && Math.hypot(l.x - x, l.z - z) < (l.radius || 0) + pad && !l.hiObj?.active && l.hiObj?.state !== 'failed') return false;
+    return true;
+  }
+  /** Coarse building-top height (world y) around (x,z), from the lo blocks (2 m cells; max over a (2r+1)^2 cell patch). -Infinity = open ground / unknown.
+   *  Used by the camera so it never sits inside a building. */
+  topAt(x, z, r = 0) {
+    let top = -Infinity; const cx = Math.floor(x / CH), cz = Math.floor(z / CH);
+    const probe = (g) => { if (!g || x < g.x0 - 2 * r || z < g.z0 - 2 * r || x >= g.x0 + g.nx * 2 + 2 * r || z >= g.z0 + g.nz * 2 + 2 * r) return;
+      const i = Math.floor((x - g.x0) / 2), j = Math.floor((z - g.z0) / 2);
+      for (let b = Math.max(0, j - r); b <= Math.min(g.nz - 1, j + r); b++) for (let a = Math.max(0, i - r); a <= Math.min(g.nx - 1, i + r); a++) { const v = g.h[b * g.nx + a]; if (v > -32768 && v / 10 > top) top = v / 10; } };
+    for (let b = cz - 1; b <= cz + 1; b++) for (let a = cx - 1; a <= cx + 1; a++) { const c = this.chunks.get(a + '_' + b); if (c?.lo?.tops) for (const g of c.lo.tops) probe(g); }
+    for (const l of this.landmarks) if (l.loObj?.tops) for (const g of l.loObj.tops) probe(g);
+    return top;
+  }
   /** Loaded hi-chunk data for other modules (people, signs, sound): [{k, cx, cz, walk, labels, lamps, trees, landmarks}] */
   hiData() { const out = []; for (const c of this.chunks.values()) if (c.hi?.active) out.push(c.hi.data); return out; }
   get loading() { return this.queue.length + this.fetching + this.activate.length; }
@@ -114,6 +141,7 @@ export class World {
     const rec = c[level]; rec.state = 'loading';
     let file; try { file = await this.fetchBin(`chunks/${c.k}.${level}.bin`); } catch (e) { rec.state = 'failed'; this.failed.add(c.k); throw e; }
     const { json, get } = file, group = new THREE.Group(); group.name = c.k + '.' + level; let tris = 0;
+    if (level === 'lo') rec.tops = (json.meshes || []).filter(d => d.count).map(d => roofGrid(d, get));
     for (const d of json.meshes || []) { if (!d.count) continue; const m = inkMesh(d, get); tris += d.count / 3; group.add(m); }
     const gj = json.ground; let gmesh = null;
     if (gj) {
@@ -161,8 +189,10 @@ export class World {
     const key = level + 'Obj', rec = l[key]; rec.state = 'loading';
     let file; try { file = await this.fetchBin(l[level]); } catch (e) { rec.state = 'failed'; throw e; }
     const { json, get } = file, group = new THREE.Group(); group.name = 'lm:' + l.id + '.' + level; let tris = 0;
+    if (level === 'lo') rec.tops = (json.meshes || []).filter(d => d.count).map(d => roofGrid(d, get));
     for (const d of json.meshes || []) { if (!d.count) continue; group.add(inkMesh(d, get)); tris += d.count / 3; }   // world space, like chunk meshes
-    rec.group = group; rec.tris = tris; rec.colliders = json.colliders ? get(json.colliders)?.slice() : null; rec.state = 'ready';
+    rec.group = group; rec.tris = tris; rec.state = 'ready';
+    rec.colliders = json.colliders ? get(json.colliders)?.slice() : level === 'hi' ? wallBases(json.meshes || [], get, (x, z) => this.heightAt(x, z)) : null;
     this.activate.push(() => {
       if (l[key] !== rec || l.want < (level === 'hi' ? 2 : 1)) { this.disposeGroup(group); if (l[key] === rec) l[key] = null; return 0; }
       this.group.add(group); rec.active = true; this.version++;
@@ -180,6 +210,42 @@ export class World {
     for (const c of this.chunks.values()) { if (c.hi?.active) { hi++; tris += c.hi.tris; } if (c.lo?.active) lo++; if (c.cover) tex += c.cover.userData.bytes; }
     return { hi, lo, total: this.chunks.size, loading: this.loading, textureBytes: tex, landmarks: this.landmarks.filter(l => l.hiObj?.active || l.loObj?.active).length };
   }
+}
+/** Rasterise a mesh's upward faces into a 2 m grid of top heights (int16 decimetres, -32768 = nothing there). ~32 KB per chunk. */
+function roofGrid(desc, get) {
+  const pos = get(desc.attrs.position), nor = get(desc.attrs.normal), s = desc.posScale, [ox, oy, oz] = desc.origin;
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < pos.length; i += 3) { const x = pos[i], z = pos[i + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+  x0 = ox + x0 * s; x1 = ox + x1 * s; z0 = oz + z0 * s; z1 = oz + z1 * s;
+  const nx = Math.max(1, Math.ceil((x1 - x0) / 2) + 1), nz = Math.max(1, Math.ceil((z1 - z0) / 2) + 1), h = new Int16Array(nx * nz).fill(-32768);
+  const put = (x, y, z) => { const o = Math.floor((z - z0) / 2) * nx + Math.floor((x - x0) / 2), v = Math.round(y * 10); if (v > h[o]) h[o] = v; };
+  for (let t = 0; t < pos.length; t += 9) {
+    if (nor[t + 1] < 25 && nor[t + 4] < 25 && nor[t + 7] < 25) continue;                   // walls: their top edge is covered by the roof
+    const ax = ox + pos[t] * s, ay = oy + pos[t + 1] * s, az = oz + pos[t + 2] * s, bx = ox + pos[t + 3] * s, by = oy + pos[t + 4] * s, bz = oz + pos[t + 5] * s,
+      cx = ox + pos[t + 6] * s, cy = oy + pos[t + 7] * s, cz = oz + pos[t + 8] * s;
+    const n = Math.min(40, Math.max(1, Math.ceil(Math.max(Math.hypot(bx - ax, bz - az), Math.hypot(cx - ax, cz - az), Math.hypot(cx - bx, cz - bz)) / 1.4)));
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) { const u = i / n, v = j / n, w = 1 - u - v; put(ax * w + bx * u + cx * v, ay * w + by * u + cy * v, az * w + bz * u + cz * v); }
+  }
+  return { x0, z0, nx, nz, h };
+}
+/** Landmark files carry no collider list: take the foot of every tall wall in the model as solid segments [x1,z1,x2,z2] (doors included). */
+function wallBases(meshes, get, heightAt) {
+  const out = [], seen = new Set();
+  for (const desc of meshes) {
+    if (!desc.count) continue;
+    const pos = get(desc.attrs.position), nor = get(desc.attrs.normal), s = desc.posScale, [ox, oy, oz] = desc.origin, P = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (let t = 0; t < pos.length; t += 9) {
+      if (Math.abs(nor[t + 1]) > 40 || Math.abs(nor[t + 4]) > 40 || Math.abs(nor[t + 7]) > 40) continue;          // walls only
+      for (let i = 0; i < 9; i += 3) { P[i] = ox + pos[t + i] * s; P[i + 1] = oy + pos[t + i + 1] * s; P[i + 2] = oz + pos[t + i + 2] * s; }
+      const g = heightAt((P[0] + P[3] + P[6]) / 3, (P[2] + P[5] + P[8]) / 3), low = [], high = [];
+      for (let i = 0; i < 9; i += 3) (P[i + 1] < g + 1.0 ? low : P[i + 1] > g + 1.5 ? high : []).push(i);
+      if (low.length !== 2 || high.length !== 1) continue;
+      const a = low[0], b = low[1], x1 = P[a], z1 = P[a + 2], x2 = P[b], z2 = P[b + 2]; if (Math.hypot(x2 - x1, z2 - z1) < 0.05) continue;
+      const ka = Math.round(x1 * 20) + ',' + Math.round(z1 * 20), kb = Math.round(x2 * 20) + ',' + Math.round(z2 * 20), k = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+      if (seen.has(k)) continue; seen.add(k); out.push(x1, z1, x2, z2);
+    }
+  }
+  return out.length ? new Float32Array(out) : null;
 }
 function chunkDist(c, x, z) { const dx = Math.max(c.x - x, 0, x - c.x - CH), dz = Math.max(c.z - z, 0, z - c.z - CH); return Math.hypot(dx, dz); }
 function bilinear(h, nx, nz, fx, fz) {

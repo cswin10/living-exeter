@@ -43,16 +43,43 @@ export class Colliders {
     }
     return { x, z, hit };
   }
-  /** Move from (x0,z0) towards (x1,z1) in sub-steps no longer than the radius, so thin walls cannot be tunnelled. */
+  /** Is a circle at (x,z) overlapping any wall? */
+  penetrates(x, z, r) {
+    let hit = false;
+    this.near(x, z, r, (s, o) => {
+      if (hit) return; const ax = s[o], az = s[o + 1], dx = s[o + 2] - ax, dz = s[o + 3] - az, l2 = dx * dx + dz * dz;
+      let t = l2 > 1e-9 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const px = x - (ax + dx * t), pz = z - (az + dz * t); if (px * px + pz * pz < r * r) hit = true;
+    });
+    return hit;
+  }
+  /** Move from (x0,z0) towards (x1,z1) in sub-steps of at most half the radius, sliding along walls. A sub-step is refused (and the
+   *  move ends there) if its push-out would cross a wall or cannot be resolved (acute corners), so nothing can be tunnelled or squeezed into. */
   move(x0, z0, x1, z1, r) {
-    const dx = x1 - x0, dz = z1 - z0, n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (r * 0.7)));
+    const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz);
+    if (!(len > 0) || !isFinite(len)) return { x: x0, z: z0, hit: false };
+    const n = Math.min(400, Math.max(1, Math.ceil(len / (r * 0.5))));
     let x = x0, z = z0, hit = false;
     for (let i = 0; i < n; i++) {
-      const p = this.collide(x + dx / n, z + dz / n, r); hit ||= p.hit;
-      if (p.hit && this.blocked(x, z, p.x, p.z)) break;      // the push-out landed across a wall (acute corner): refuse the step
+      const p = this.collide(x + dx / n, z + dz / n, r);
+      if (p.hit) { hit = true; if (this.blocked(x, z, p.x, p.z) || this.penetrates(p.x, p.z, r - 0.02)) break; }
       x = p.x; z = p.z;
     }
     return { x, z, hit };
+  }
+  /** First wall hit along a->b as a fraction 0..1 of the way (1 = clear). */
+  raycast(ax, az, bx, bz) {
+    let best = 1; const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz); if (len < 1e-6) return 1;
+    const n = Math.max(1, Math.ceil(len / 12));                                    // walk the ray in 12 m pieces so each grid query stays small
+    for (let i = 0; i < n && best >= 1; i++) {
+      const t0 = i / n, t1 = (i + 1) / n, mx = ax + dx * (t0 + t1) / 2, mz = az + dz * (t0 + t1) / 2;
+      this.near(mx, mz, len / n / 2 + 0.01, (s, o) => {
+        const cx = s[o], cz = s[o + 1], ex = s[o + 2] - cx, ez = s[o + 3] - cz, den = dx * ez - dz * ex; if (Math.abs(den) < 1e-9) return;
+        const t = ((cx - ax) * ez - (cz - az) * ex) / den, u = ((cx - ax) * dz - (cz - az) * dx) / den;
+        if (t >= 0 && t <= t1 + 1e-6 && u >= 0 && u <= 1 && t < best) best = t;
+      });
+    }
+    return best;
   }
   /** Does the straight segment a->b cross any wall? (line of sight / spawn checks) */
   blocked(ax, az, bx, bz) {
