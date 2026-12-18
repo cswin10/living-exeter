@@ -3,7 +3,7 @@
 export const TIERS = {
   //        pixel ratio cap, shadow map, shadow box half-size (m), hi/lo streaming radii (m, to the chunk edge), trees
   low:    { pixelRatio: 1,   shadow: 0,    shadowRange: 0,   hiRadius: 60,  loRadius: 420,  loRadiusCity: 800,  treeDensity: 0.5, lowDetail: true },
-  medium: { pixelRatio: 1.5, shadow: 1024, shadowRange: 95,  hiRadius: 110, loRadius: 700,  loRadiusCity: 1200, treeDensity: 0.8 },
+  medium: { pixelRatio: 1.5, shadow: 1024, shadowRange: 95,  hiRadius: 110, loRadius: 620,  loRadiusCity: 1200, treeDensity: 0.8 },
   high:   { pixelRatio: 2,   shadow: 2048, shadowRange: 130, hiRadius: 170, loRadius: 1100, loRadiusCity: 1700, treeDensity: 1 },
 };
 const ORDER = ['low', 'medium', 'high'];
