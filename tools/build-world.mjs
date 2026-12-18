@@ -361,6 +361,7 @@ const normId = (v) => { const m = /^(?:osm:)?(?:(way|relation|node)\/|([wrn]))(\
 const suppressSet = new Set(LM.suppressOsm.map(normId));
 const lmFootprints = [];
 for (const e of LM.entries) for (const r of (e.footprints || (e.footprint ? [e.footprint] : []))) if (r && r.length >= 3) lmFootprints.push({ outer: r, inners: [], bbox: ringBBox(r), id: e.id });
+const ringDist = (x, z, r) => { let d = 1e9; for (let i = 0; i < r.length; i++) { const a = r[i], c = r[(i + 1) % r.length]; d = Math.min(d, distPointSeg(x, z, a[0], a[1], c[0], c[1])); } return d; };
 const inLandmark = (x, z) => lmFootprints.some(f => x >= f.bbox[0] && x <= f.bbox[2] && z >= f.bbox[1] && z <= f.bbox[3] && pointInRing(x, z, f.outer));
 const nearLandmark = (x, z, m) => inLandmark(x, z) || [0, 1, 2, 3, 4, 5, 6, 7].some(i => inLandmark(x + Math.cos(i * 0.7854) * m, z + Math.sin(i * 0.7854) * m)); // keep street furniture off landmark fronts
 { // sit each landmark on level ground: inside its footprint (+3 m) the terrain becomes the landmark's base height, blending out over 8 m
@@ -591,11 +592,16 @@ function prepare(b) {
     else if (tagH > 1.5 && tagH < 150) eave = tagH - rise; else eave = fallbackH;
   }
   if (b.cls.small && roof !== 'canopy') eave = Math.min(eave, 3.4);
+  // Cathedral precinct: an untagged building hard against the Cathedral shares its LiDAR height blob and came out as a tower block.
+  // Without a height of its own it is a low stone range (cloister rooms, vestries), not ten storeys of brick.
+  b.precinct = !(tagH > 1.5) && !(levels > 0) && eave > 11 && lmFootprints.some(f => f.id === 'cathedral' && (ringDist(b.cx, b.cz, f.outer) < 22 || b.outer.some(q => ringDist(q[0], q[1], f.outer) < 3)));
+  if (b.precinct) { eave = 6.5; if (roof === 'flat') rise = 0; else rise = Math.min(rise, 2.2); }
   eave = Math.min(45, Math.max(b.cls.small ? 2.0 : 2.6, eave));
   b.roof = roof; b.rise = rise; b.eaveY = b.yRef + eave; b.eave = eave;
   b.parapet = roof === 'flat' && b.area >= 60 && !b.cls.small ? 0.45 : 0;
   b.wallTop = b.eaveY + b.parapet; b.wallBot = roof === 'canopy' ? b.eaveY - 0.35 : b.yMin - 1.5;
   b.wallPal = P(wallColour(b, r, rb)); b.roofPal = P(roofColour(b, r, rb));
+  if (b.precinct) b.wallPal = P('stone');
   b.shade = 200 + Math.round((r() - 0.5) * 26); b.roofShade = 200 + Math.round((r() - 0.5) * 18);
   b.chimneys = (b.cls.kind === 1 && !b.cls.small && b.area < 220 && b.area > 28 && (roof === 'gabled' || roof === 'hipped')) ? (r() < 0.3 ? 2 : 1) : 0;
   b.chimPal = P(pick(r(), [['brick_red', 55], ['brick_dark', 25], ['brick_orange', 20]])); b.chimFlip = r() < 0.5;
@@ -797,7 +803,7 @@ const dropStd = (x, z) => inClearance(x, z);
 for (const b of buildings) { if (b.roof === 'canopy') continue;
   for (const r of [b.outer, ...b.inners]) for (let i = 0; i < r.length; i++) { const a = r[i], c = r[(i + 1) % r.length]; if (sharedWith(b, a, c)) continue; addCollider(a[0], a[1], c[0], c[1], 'building', dropStd); } }
 // barriers are solid AND visible: a thin wall / hedge / fence strip is added to the chunk's building mesh wherever the collider survives
-const BARRIER = { wall: [1.7, 0.4, 'stone_dark', 6], city_wall: [5, 1.6, 'heavitree_dark', 6], retaining_wall: [1.2, 0.5, 'stone_dark', 6], hedge: [1.6, 1.0, 'hedge', 0], fence: [1.3, 0.12, 'wood_light', 0] };
+const BARRIER = { wall: [1.15, 0.4, 'stone_dark', 6], city_wall: [5, 1.6, 'heavitree_dark', 6], retaining_wall: [1.2, 0.5, 'stone_dark', 6], hedge: [1.6, 1.0, 'hedge', 0], fence: [1.3, 0.12, 'wood_light', 0] };
 let nBarrierTris = 0;
 for (const w of barriers.sort((a, b) => a.id - b.id)) {
   const type = w.tags.historic === 'citywalls' || w.tags.barrier === 'city_wall' ? 'city_wall' : w.tags.barrier, [h0, th, pal, kind] = BARRIER[type];
@@ -833,7 +839,7 @@ for (const p of waterIdx.items) for (const r of [p.outer, ...p.inners]) for (let
   const l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1, ox = (c[1] - a[1]) / l * 0.4, oz = -(c[0] - a[0]) / l * 0.4;
   addCollider(a[0], a[1], c[0], c[1], 'water', (x, z) => inClearance(x, z) || bridgeIdx.all(x, z).some(p => !p.deck) || (inWater(x + ox, z + oz) && inWater(x - ox, z - oz))); }
 for (const w of ways) { // parapets: both sides of every stretch of way that runs over water (bridges with a deck get theirs with the deck, below)
-  if (w.area || w.deck) continue; const off = Math.max(w.hw, w.clear) + 0.1;
+  if (w.area || w.deck || w.stage) continue; const off = Math.max(w.hw, w.clear) + 0.1;
   for (let i = 1; i < w.pts.length; i++) { const a = w.pts[i - 1], b = w.pts[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l < 0.05) continue; const nx = -(b[1] - a[1]) / l, nz = (b[0] - a[0]) / l;
     for (const s of [1, -1]) addCollider(a[0] + nx * off * s, a[1] + nz * off * s, b[0] + nx * off * s, b[1] + nz * off * s, 'parapet',
       (x, z) => !inWater(x - nx * off * s, z - nz * off * s) || inClearance(x, z, w) || nearOtherBridge(x, z, w)); } }
@@ -868,13 +874,14 @@ log(`colliders: ${JSON.stringify(colliderStats)} — barrier strips: ${nBarrierT
       M.quad(pt(a, ma, C0, ya - 0.05), pt(b, mb, C0, yb - 0.05), pt(b, mb, C0, yb + PROUD), pt(a, ma, C0, ya + PROUD), [-nx, 0, -nz], pal, 0, seed, 190);             // landward lip
       u += len; if (u > 300) u = 0; wallLen += len; nT += M.tris - t0;
       sinceBoll += len;
-      if (sinceBoll >= 9 && inQuayFrontage(mx, mz)) { sinceBoll = 0; // bollard: a plain tapered iron post with a cap, 1.1 m back from the edge
-        const m = [(ma[0] + mb[0]) / 2, (ma[1] + mb[1]) / 2], bx = mx - m[0] * 1.1, bz = mz - m[1] * 1.1, g = hAt(bx, bz), tx = -nz, tz = nx, t1 = M.tris;
+      if (sinceBoll >= 9 && inQuayFrontage(mx, mz)) { sinceBoll = 0; // bollard: a plain tapered iron post with a cap, 0.5 m back (no gap a walker could wedge into) from the edge
+        const m = [(ma[0] + mb[0]) / 2, (ma[1] + mb[1]) / 2], bx = mx - m[0] * 0.5, bz = mz - m[1] * 0.5, g = hAt(bx, bz), tx = -nz, tz = nx, t1 = M.tris;
         if (!inBuilding(bx, bz) && !inLandmark(bx, bz) && !inClearance(bx, bz)) {
           const cor = (w, y) => [[bx - tx * w - nx * w, y, bz - tz * w - nz * w], [bx + tx * w - nx * w, y, bz + tz * w - nz * w], [bx + tx * w + nx * w, y, bz + tz * w + nz * w], [bx - tx * w + nx * w, y, bz - tz * w + nz * w]];
           const B0 = cor(0.13, g - 0.1), B1 = cor(0.1, g + 0.74), K0 = cor(0.14, g + 0.74), K1 = cor(0.12, g + 0.88), nrm = [[-nx, 0, -nz], [tx, 0, tz], [nx, 0, nz], [-tx, 0, -tz]];
           for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; M.quad(B0[i], B0[j], B1[j], B1[i], nrm[i], iron, 0, 7, [150, 150, 190, 190]); M.quad(K0[i], K0[j], K1[j], K1[i], nrm[i], iron, 0, 7, 200); }
           M.quad(K1[0], K1[1], K1[2], K1[3], UP, iron, 0, 7, 225);
+          if (false) // bollards are not solid: a walker following the quay edge was pinned between a bollard and the water (playtest 2)
           for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; emitRun(B0[i][0], B0[i][2], B0[j][0], B0[j][2], 'barrier'); }
           nBoll++; nT += M.tris - t1;
         }

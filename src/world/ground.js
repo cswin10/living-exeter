@@ -77,6 +77,7 @@ void main() {
     vec3 cw = base * mix(uShadeCol, uSunCol, mix(sun, lit, 0.3));                          // "paths" of sun across the river (between two buildings)
     c = mix(c, mix(cw, cw * (0.6 + 0.6 * uSkyTint), max(n.y, 0.0) * 0.18), m.b);
   }
+  c *= 1.0 - 0.26 * uNight * hard;                                                          // pale paving read as snow at night: take it down, lawns and lamp pools keep their value
   if (uWet > 0.01) {                                                                       // wet: darker paving/road with sky-tinted puddles
     float puddle = smoothstep(0.52, 0.68, vnoise(p2 * 0.13 + 4.0)) * hard;
     c *= 1.0 - uWet * (0.16 * hard + 0.06);

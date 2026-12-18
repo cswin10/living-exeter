@@ -40,7 +40,7 @@ export class World {
   /** Walking height. On a bridge that is the deck; pass `yRef` (the walker's present height) to stay on the ground when it is well below a deck (a path under a bridge). */
   heightAt(x, z, yRef) {
     const c = this.chunks.get(Math.floor(x / CH) + '_' + Math.floor(z / CH)), g = c && (c.hi?.ground || c.lo?.ground);
-    if (g) { const h = bilinear(g.h, g.n, g.n, (x - c.x) / g.step, (z - c.z) / g.step), dk = c.hi?.decks; if (!dk) return h; const d = deckAt(dk, x, z, 2); if (!(d > h)) return h;
+    if (g) { const h = bilinear(g.h, g.n, g.n, (x - c.x) / g.step, (z - c.z) / g.step), dk = c.hi?.decks; if (!dk) return h; const d = deckAt(dk, x, z, 2, 0.45); if (!(d > h)) return h;
       if (yRef === undefined || d - h < 1.9 || yRef > d - 1) return d;
       const m = c.cover?.userData.classes;                                   // well below the deck: under the bridge, if that is dry ground
       return m && m.c[Math.min(m.h - 1, Math.max(0, Math.floor((z - c.z + 2) / 260 * m.h))) * m.w + Math.min(m.w - 1, Math.max(0, Math.floor((x - c.x + 2) / 260 * m.w)))] === 3 ? d : h; }
@@ -280,7 +280,7 @@ function wallBases(meshes, get, heightAt) {
       const g = heightAt((P[0] + P[3] + P[6]) / 3, (P[2] + P[5] + P[8]) / 3), low = [], high = [];
       for (let i = 0; i < 9; i += 3) (P[i + 1] < g + 1.0 ? low : P[i + 1] > g + 1.5 ? high : []).push(i);
       if (low.length !== 2 || high.length !== 1) continue;
-      const a = low[0], b = low[1], x1 = P[a], z1 = P[a + 2], x2 = P[b], z2 = P[b + 2]; if (Math.hypot(x2 - x1, z2 - z1) < 0.05) continue;
+      const a = low[0], b = low[1], x1 = P[a], z1 = P[a + 2], x2 = P[b], z2 = P[b + 2]; if (Math.hypot(x2 - x1, z2 - z1) < 0.55) continue;   // thin posts and column faces are not solid: a walker wedged between them (playtest 2, the Transit Shed)
       const ka = Math.round(x1 * 20) + ',' + Math.round(z1 * 20), kb = Math.round(x2 * 20) + ',' + Math.round(z2 * 20), k = ka < kb ? ka + '|' + kb : kb + '|' + ka;
       if (seen.has(k)) continue; seen.add(k); out.push(x1, z1, x2, z2);
     }
@@ -299,10 +299,10 @@ function warpGround(geo, w, n, drop) {
 }
 /** Bridge decks: hi chunk json `decks` = [ax, az, ay, bx, bz, by, halfWidth, road 0/1] x count, straight pieces of deck with round ends.
  *  Returns the highest deck top over (x,z) (field 2) or its surface class 0 paving / 1 road (field 7); -Infinity / -1 when not on a deck. */
-function deckAt(d, x, z, field) {
+function deckAt(d, x, z, field, pad = 0) {   // pad: walking height reaches a little past the deck edge, so the slot between two side-by-side decks is not a hole
   let best = -Infinity, out = field === 2 ? -Infinity : -1;
   for (let i = 0; i + 7 < d.length; i += 8) {
-    const ax = d[i], az = d[i + 1], dx = d[i + 3] - ax, dz = d[i + 4] - az, r = d[i + 6];
+    const ax = d[i], az = d[i + 1], dx = d[i + 3] - ax, dz = d[i + 4] - az, r = d[i + 6] + pad;
     if (x < Math.min(ax, ax + dx) - r || x > Math.max(ax, ax + dx) + r || z < Math.min(az, az + dz) - r || z > Math.max(az, az + dz) + r) continue;
     const l2 = dx * dx + dz * dz; let t = l2 > 1e-9 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
     const px = ax + dx * t - x, pz = az + dz * t - z; if (px * px + pz * pz > r * r) continue;
