@@ -253,6 +253,7 @@ const suppressSet = new Set(LM.suppressOsm.map(normId));
 const lmFootprints = [];
 for (const e of LM.entries) for (const r of (e.footprints || (e.footprint ? [e.footprint] : []))) if (r && r.length >= 3) lmFootprints.push({ outer: r, inners: [], bbox: ringBBox(r), id: e.id });
 const inLandmark = (x, z) => lmFootprints.some(f => x >= f.bbox[0] && x <= f.bbox[2] && z >= f.bbox[1] && z <= f.bbox[3] && pointInRing(x, z, f.outer));
+const nearLandmark = (x, z, m) => inLandmark(x, z) || [0, 1, 2, 3, 4, 5, 6, 7].some(i => inLandmark(x + Math.cos(i * 0.7854) * m, z + Math.sin(i * 0.7854) * m)); // keep street furniture off landmark fronts
 { // sit each landmark on level ground: inside its footprint (+3 m) the terrain becomes the landmark's base height, blending out over 8 m
   let n = 0;
   for (const e of LM.entries) for (const f of lmFootprints.filter(f => f.id === e.id)) {
@@ -690,7 +691,7 @@ const LAMPS_SYNTHETIC = osmLamps.length < 200; let nLamps = 0;
     for (let d = Math.min(15, L / 2); d < L; d += 30, k++) {
       const p = pointAlong(w.pts, d);
       for (const s of (k & 1) ? [1, -1] : [-1, 1]) { const x = p.x - p.tz * s * (w.hw + 0.5), z = p.z + p.tx * s * (w.hw + 0.5);
-        if (!inBBox(x, z) || inBuilding(x, z) || inLandmark(x, z) || inWater(x, z) || onCarriageway(x, z)) continue;
+        if (!inBBox(x, z) || inBuilding(x, z) || nearLandmark(x, z, 3.5) || inWater(x, z) || onCarriageway(x, z)) continue;
         if (!near(x, z, 16)) add(x, z); break; }
     }
   }
@@ -716,8 +717,8 @@ let nStreetLabels = 0, nPlaceLabels = 0;
       const p = pointAlong(w.pts, d), list = placed.get(w.name) || [];
       if (list.some(q => Math.hypot(q[0] - p.x, q[1] - p.z) < 60)) continue;
       const first = (hash32(w.id + Math.round(d)) & 1) ? 1 : -1; let pos = null, side = first;
-      for (const [s, off] of [[first, w.hw + 0.4], [-first, w.hw + 0.4], [first, w.hw * 0.6], [-first, w.hw * 0.6]]) { const x = p.x - p.tz * s * off, z = p.z + p.tx * s * off; if (!inBuilding(x, z) && !inLandmark(x, z)) { pos = [x, z]; side = s; break; } }
-      if (!pos) pos = [p.x, p.z];
+      for (const [s, off] of [[first, w.hw + 0.4], [-first, w.hw + 0.4], [first, w.hw * 0.6], [-first, w.hw * 0.6]]) { const x = p.x - p.tz * s * off, z = p.z + p.tx * s * off; if (!inBuilding(x, z) && !nearLandmark(x, z, 3.5)) { pos = [x, z]; side = s; break; } }
+      if (!pos) continue;
       if (!inBBox(pos[0], pos[1])) continue;
       list.push([p.x, p.z]); placed.set(w.name, list);
       chunkAt(pos[0], pos[1]).labels.push({ t: w.name, kind: 'street', x: r2(pos[0]), y: r2(hAt(pos[0], pos[1]) + 2.6), z: r2(pos[1]), ry: ryOf(p.tz * side, -p.tx * side), placeId: null }); nStreetLabels++;
