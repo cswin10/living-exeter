@@ -20,7 +20,7 @@ const query = new URLSearchParams(location.search);
 const canvas = document.getElementById('c');
 const app = window.__app = {
   query, renderer: makeRenderer(canvas, { shot: query.get('shot') === '1' }), scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(50, 1, 0.4, 7000),
-  world: null, clock: new THREE.Clock(), env: null, quality: new Quality(query.get('quality')), player: null, hud,
+  world: null, env: null, quality: new Quality(query.get('quality')), player: null, hud,
   focus: new THREE.Vector3(), viewHeight: 0, time: 0, fps: 0, ready: false, frame: 0,
   frameStats: { calls: 0, triangles: 0 }, later: [],
   afterFrames(n, fn) { this.later.push({ at: this.frame + n, fn }); },

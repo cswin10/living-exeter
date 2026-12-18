@@ -136,16 +136,19 @@ export function build(K) {
   S.add(onWall(pointedArch(3.6, 5.9), SX, 0, 0, 'W', 0.05), 'stone_light');
   S.add(onWall(pointedArch(2.9, 5.3), SX, 0, 0, 'W', 0.1), 'door_oak');
   for (const z of [-7.6, 7.6]) { S.add(onWall(pointedArch(2.3, 3.9), SX, 0, z, 'W', 0.05), 'stone_light'); S.add(onWall(pointedArch(1.7, 3.4), SX, 0, z, 'W', 0.1), 'door_oak'); }
-  // three tiers of niches with figures
-  const nicheShape = roundArch(0.86, 1.75);
-  for (const [y, fig] of HI ? [[1.6, 0.85], [4.0, 1.25], [6.6, 1.3]] : []) for (let i = 0; i < 17; i++) {
-    const z = -11.3 + i * (22.6 / 16);
-    if (Math.abs(Math.abs(z) - 3.3) < 0.9) continue;
-    if (y < 6 && Math.abs(z) < 2.2) continue;
-    if (y < 4.5 && Math.abs(Math.abs(z) - 7.6) < 1.6) continue;
-    S.add(onWall(nicheShape, SX, y, z, 'W', 0.07), 'stone_dark');
-    S.box(SX - 0.3, SX - 0.07, y + 0.1, y + 0.1 + fig, z - 0.2, z + 0.2, 'figure');
-    S.box(SX - 0.3, SX - 0.07, y + 0.1 + fig, y + 0.38 + fig, z - 0.13, z + 0.13, 'figure');
+  // three tiers of figures in narrow canopied niches (about 0.9 m centres), with string courses between the tiers.
+  // Figures are the same stone as the wall, standing in shadowed recesses, so the screen reads as carving, not windows.
+  for (const y of HI ? [1.25, 3.7, 6.45, 9.05] : []) S.box(SX - 0.12, SX, y, y + 0.14, -SZ, SZ, 'stone_light');
+  const nicheTall = pointedArch(0.62, 2.25), nicheLow = pointedArch(0.62, 1.55);
+  for (const [y, fig, low] of HI ? [[1.5, 0.8, true], [4.0, 1.35, false], [6.75, 1.35, false]] : []) for (let i = 0; i < 26; i++) {
+    const z = -11.4 + i * (22.8 / 25);
+    if (Math.abs(Math.abs(z) - 3.3) < 0.85) continue;
+    if (y < 6 && Math.abs(z) < 2.1) continue;
+    if (y < 4.5 && Math.abs(Math.abs(z) - 7.6) < 1.45) continue;
+    S.add(onWall(low ? nicheLow : nicheTall, SX, y, z, 'W', 0.05), 'stone_dark');
+    S.box(SX - 0.24, SX - 0.05, y + 0.08, y + 0.08 + fig * 0.62, z - 0.19, z + 0.19, 'stone');           // robe
+    S.box(SX - 0.22, SX - 0.05, y + 0.08 + fig * 0.62, y + 0.08 + fig * 0.86, z - 0.15, z + 0.15, 'stone'); // shoulders
+    S.box(SX - 0.2, SX - 0.05, y + 0.08 + fig * 0.86, y + 0.08 + fig, z - 0.09, z + 0.09, 'stone_light');   // head
   }
 
   // ---- East end: gable, ambulatory, Lady Chapel
