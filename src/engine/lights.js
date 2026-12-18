@@ -28,7 +28,9 @@ export function update(dt, app) {
   // direct light: the sun (elevation clamped so shadows never run to infinity), afterglow through dusk, then the moon
   const kSun = sstep(-5, 1, el), kMoon = sstep(-6, -11, el), useSun = el > -5.5, contrast = Math.max(kSun, kMoon) * (1 - 0.1 * gloom);
   if (useSun) { const minEl = 11 * D2R, h = Math.hypot(env.sunDir.x, env.sunDir.z) || 1, e = Math.max(Math.asin(Math.max(-1, env.sunDir.y)), minEl);
-    lightDir.set(env.sunDir.x / h * Math.cos(e), Math.sin(e), env.sunDir.z / h * Math.cos(e)); } else lightDir.copy(MOON);
+    lightDir.set(env.sunDir.x / h * Math.cos(e), Math.sin(e), env.sunDir.z / h * Math.cos(e)); }
+  else if (env.moonDir && env.moonDir.y > 0.05) { const m = env.moonDir, h = Math.hypot(m.x, m.z) || 1, e = Math.max(Math.asin(m.y), 24 * D2R); lightDir.set(m.x / h * Math.cos(e), Math.sin(e), m.z / h * Math.cos(e)); }
+  else lightDir.copy(MOON);
   U.uSunDir.value.copy(lightDir);
   const dim = 1 - 0.1 * env.rain * day;
   U.uSunCol.value.fromArray(mix3(L.shade, L.sun, contrast)).multiplyScalar(dim); U.uShadeCol.value.fromArray(L.shade).multiplyScalar(dim);
@@ -47,7 +49,7 @@ export function update(dt, app) {
   // sky
   const su = app.sky.material.uniforms;
   for (const k of ['top', 'horizon', 'glow', 'cloud', 'cloudShade']) su[k].value.fromArray(K[k]);
-  su.sun.value.copy(env.sunDir); su.moon.value.copy(MOON); su.cover.value = 0.02 + env.cloud * 0.86; su.soft.value = 0.10 + env.cloud * 0.12;
+  su.sun.value.copy(env.sunDir); su.moon.value.copy(env.moonDir || MOON); su.cover.value = 0.02 + env.cloud * 0.86; su.soft.value = 0.10 + env.cloud * 0.12;
   const w = env.wind || { speed: 2, dir: 0 }; su.drift.value.x += Math.sin(w.dir) * w.speed * dt * 0.002; su.drift.value.y -= Math.cos(w.dir) * w.speed * dt * 0.002;
   app.sky.position.copy(app.camera.position); app.sky.scale.setScalar(app.camera.far * 0.9); app.sky.updateMatrix(); app.sky.updateMatrixWorld(true);
   updateTrees(env);

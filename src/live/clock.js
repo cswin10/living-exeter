@@ -26,6 +26,8 @@ export function makeClock(params = new URLSearchParams(typeof location !== 'unde
     live, date: base, hour: 0, minute: 0, weekday: 'Mon', dayOfYear: 1, month: 1, day: 1, season: 'winter', label: '',
     /** Jump to an hour of day (0..24) on the current date: used by the debug panel. */
     setHour(h) { base = londonToDate(clock.year, clock.month, clock.day, h); clock._start = Date.now(); clock.live = false; clock.update(); },
+    /** Jump to another calendar day (keeps the time of day): used by the season buttons. */
+    setDate(y, m, d) { base = londonToDate(y, m, d, clock.hour); clock._start = Date.now(); clock.live = false; clock.update(); },
     setLive() { clock.live = true; clock.update(); },
     _start: realStart,
     update() {
