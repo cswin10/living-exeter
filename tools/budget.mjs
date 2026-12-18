@@ -10,7 +10,7 @@ const gz = (buf) => zlib.gzipSync(buf, { level: 9 }).length, KB = (n) => (n / 10
 
 const BUDGET = {
   high: { calls: 150, triangles: 450e3, textureMB: 96 }, medium: { calls: 110, triangles: 300e3, textureMB: 64 }, low: { calls: 80, triangles: 160e3, textureMB: 40 },
-  firstLoadKB: 1400, hiChunkKB: 300, jsKB: 350, heapMB: 250,
+  firstLoadKB: 1200, hiChunkKB: 300, jsKB: 350, heapMB: 250,
 };
 const fails = [], check = (ok, msg) => { if (!ok) fails.push(msg); return ok ? 'ok' : 'OVER'; };
 

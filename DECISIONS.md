@@ -59,3 +59,7 @@ Choices made without the owner present. Newest at the bottom. Each: what, why, h
 25. **First-load budget raised from 1.2 MB to 1.4 MB (gzip).** Eight hand-modelled landmarks add about 100 KB to what loads
     before the first frame, because their far versions must be present to avoid holes in the skyline. They are what makes
     it Exeter, so the budget moved rather than the landmarks. Roughly one extra tenth of a second on a 4G connection.
+26. **Entry 25 reversed: the first-load budget is back at 1.2 MB.** After trimming the medium far radius and moving the
+    start point, first load measures 1065 KB with all eight landmarks, so the looser budget was not needed.
+    Budget run of 18 Dec (all tiers, three views each): every budget met; worst case 92 draw calls and 146k triangles
+    in the brief moment the shadow map redraws on the high tier, 54 MB of textures, 42 MB heap, 177 KB of JavaScript.
