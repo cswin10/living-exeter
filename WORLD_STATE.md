@@ -47,8 +47,16 @@ Ranked, most damaging first (after loop 2 of 18 Dec; screenshots in `docs/loop2/
 9. Rain is modest; snow does not settle. Winter tree wash shows as stipple at low pixel ratios.
 10. Mid-zoom camera in narrow streets can hide the walker behind a roof edge. A touch that starts on a HUD button can
     nudge the walker.
-- The bridge work was finished by the owner session after its agent was cut off: it passes the route, torture and budget
-  checks, but nobody has done a separate play-through of every bridge.
+- **Open from independent playtest 2** (`docs/playtest2/REPORT.md`, bug numbers from there):
+  - Bug 2: the bank path under the north Exe bridge lifts the walker 1.5 m onto the carriageway and drops them on the far side.
+  - Bug 3: decks meet the ground 1.5 to 2 m low at some bridge ends, so the walker steps up or down abruptly (worst: the canal
+    basin footbridge at 180,869). Cricklepit's deck slopes 2.3 m; the real one is level.
+  - Bug 6: a flat triangle of water colour on the paving at the upstream end of the Quay (-114,443), and leat water patches at (-125,433).
+  - Bug 13: pushing square into a footbridge railing slides the walker along the deck.
+  - Looks: every bridge is the same plank (Cricklepit and Miller's Crossing are unrecognisable); shopfronts are flat boards with
+    blank glass; rain is thin from the city view; street-name plates stand on posts where Exeter's are on walls; no ferry.
+  - Fixed from that playtest: brick tower on the Cathedral, tall slab walls, night paving, fall between Exe bridge decks,
+    Quay bollard trap, trees in the road, passers-by through the camera, phone hint overlap.
 - 133 mapped paths are crossed by a wall somewhere, nearly all at the map edge (`CUTS=1 node tools/playtest-walk.mjs route`).
 - Street lamps are mostly generated, not surveyed. Gardens are inferred.
 
@@ -76,7 +84,7 @@ Ranked, most damaging first (after loop 2 of 18 Dec; screenshots in `docs/loop2/
 
 1. A real phone test by the owner; tune quality tiers from what it shows.
 2. Loop again: play, list the ten weakest (start from "What's rough"), fix, repeat.
-3. A second independent playtest (phone and desktop), covering the new bridges and quay edge.
+3. Work through the open playtest-2 items above, then a third independent playtest.
 4. Bake landmark colliders in the build instead of deriving them at load.
 5. Shop names (needs Overpass); LiDAR direct from the Environment Agency (needs hosts approved).
 
