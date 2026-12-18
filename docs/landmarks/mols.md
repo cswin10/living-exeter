@@ -76,3 +76,10 @@ floor 3 windows.
 - The sign reads only "MOL'S"; do not add a coffee-shop brand or logo. (What trades from the shop changes — do not
   name a tenant.)
 - Do not paint the first floor white with a few windows: it is essentially all glass in a black grid.
+
+## As modelled (`landmarks/mols.mjs`)
+
+- Front width is **6.2 m from the OSM outline** (not the 7–7.5 m photo estimate); storeys 2.8 / 4.8 / 7.6 m,
+  gable tip ≈ 12.1 m, finial ≈ 13 m. The left wall runs back at an angle (shared with St Martin's).
+- The arms are an abstract gold/blue/red block and the name board is blank (no lettering, no date).
+- Shop display contents, the rear elevation and the roof behind the gable are guesses.

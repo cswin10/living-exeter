@@ -63,3 +63,11 @@ Landmark id: `st-martins`. Sizes are photo estimates; take the footprint from OS
 - The stone is **red**, not the grey-cream of the Cathedral.
 - The porch is on the left, the window is the centrepiece.
 - Do not make it large; it should look almost like a chapel between the houses.
+
+## As modelled (`landmarks/st-martins.mjs`)
+
+- Plan from the OSM outline: west front **6.9 m** wide (not 8–9 m), nave 21 m long, tower ≈ 4.5 m square on
+  the north side set **6 m back** from the front, projecting 1.5 m into the lane.
+- Heights re-estimated against Mol's in mols `[02]`/`[04]`: eaves 5.7 m, apex 9.0 m (the sheet's 10.5–11 m put
+  the apex above Mol's balcony, which the photos contradict); tower 14.6 m, turret 15.7 m.
+- North, south and east walls have no openings (not visible in the photos).

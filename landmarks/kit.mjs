@@ -62,3 +62,15 @@ export function onWall(shape, x, y, z, dir, out = 0.05, depth = 0, segs = 5) {
   return g.applyMatrix4(mat(x + ox, y, z + oz, ry));
 }
 export function hash(n) { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); }
+/** Vertical prism: plan ring [[x,z],...] (model frame) extruded from y0 up to y1. */
+export function prism(ring, y0, y1) {
+  const s = new THREE.Shape(); ring.forEach(([x, z], i) => (i ? s.lineTo(x, -z) : s.moveTo(x, -z))); s.closePath();
+  return new THREE.ExtrudeGeometry(s, { depth: y1 - y0, bevelEnabled: false }).applyMatrix4(mat(0, y0, 0, 0, -Math.PI / 2));
+}
+/** Flat polygon from 3D points [[x,y,z],...] (fan-triangulated, convex); `up` = rough direction its normal should face. */
+export function poly3(pts, up = [0, 1, 0]) {
+  const v = pts.map(p => new THREE.Vector3(...p)), n = new THREE.Vector3().crossVectors(v[1].clone().sub(v[0]), v[2].clone().sub(v[0]));
+  if (n.dot(new THREE.Vector3(...up)) < 0) v.reverse();
+  const a = []; for (let i = 1; i < v.length - 1; i++) a.push(v[0], v[i], v[i + 1]);
+  const g = new THREE.BufferGeometry().setFromPoints(a); g.computeVertexNormals(); return g;
+}

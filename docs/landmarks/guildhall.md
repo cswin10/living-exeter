@@ -70,3 +70,10 @@ Landmark id: `guildhall`. Sizes are photo estimates; take plot width and depth f
 - Arches are **round**, not pointed. Style is Elizabethan classical, not Gothic.
 - Do not make it tall: it is **lower than its neighbours** (2 storeys vs their 4).
 - Colour is cream/off-white, not red Heavitree stone.
+
+## As modelled (`landmarks/guildhall.mjs`)
+
+- Portico 9.8 m wide × 3.65 m deep (the OSM outline shows exactly this step forward of the neighbours);
+  balustrade top 11.4 m, gablets to ≈ 13 m. Hall behind: plain box 25 m deep with a slate gable roof.
+- Strap-work, capitals and the carved brackets are reduced to stepped blocks and a half-round scroll.
+- Under the arcade: doorway, two windows and railings as in `[03]`; no notice boards, no lettering.

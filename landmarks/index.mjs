@@ -4,4 +4,11 @@
 //         footprint:[rings of [x,z] in MODEL frame], osm?:['way/123', ...] buildings to suppress }
 export const LANDMARKS = [
   () => import('./cathedral.mjs'),
+  () => import('./guildhall.mjs'),
+  () => import('./st-martins.mjs'),
+  () => import('./mols.mjs'),
+  () => import('./custom-house.mjs'),
+  () => import('./castle-gatehouse.mjs'),
+  () => import('./quay-warehouses.mjs'),
+  () => import('./transit-shed.mjs'),
 ];
