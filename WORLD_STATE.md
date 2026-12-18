@@ -27,22 +27,28 @@ Run it: `npm install`, then `npm run dev` (see README.md for controls and option
 
 ## What's rough
 
-Ranked, most damaging first (from the independent playtest of 18 Dec, `docs/playtest1/`, and the owner's own review):
+Ranked, most damaging first (after loop 2 of 18 Dec; screenshots in `docs/loop2/`):
 
-1. **Ordinary streets do not yet read as Exeter.** High Street, Gandy Street, Castle Street: real outlines and heights, but
-   generated fronts. Only the landmarks carry the likeness. Ideas: per-street character (Gandy Street narrower, lower,
-   colourful), more landmark fronts, real shop names.
-2. **No shop or cafe names**: the OpenStreetMap route that works from the build machine (Overture) leaves out point
+1. **No shop or cafe names**: the OpenStreetMap route that works from the build machine (Overture) leaves out point
    features. Fix: run `node tools/fetch-osm.mjs` somewhere that can reach overpass-api.de, then `node tools/build-world.mjs`.
-3. **The Quay has no quay wall**; terrain slopes into the river. Needs a flattened quay and a wall in the pipeline.
-4. **City view is plain**: no trees (far chunks carry no tree data), no labels, and at night only landmarks are lit.
-5. **Kerb lines are blobby**: the ground coverage image is 1 m per pixel. Wobble was halved; a 0.5 m image would help more.
-6. **Cathedral**: image-screen statues read as small windows. Checked against photos once, by eye.
-7. **Mol's neighbour** is a plain block; House That Moved and St Mary Steps are not modelled.
-8. **No vehicles, interiors or boats**; trees are not solid; bridges and passages under buildings are flat ground.
+2. **Street character is a mix, not a survey.** Ten streets have presets (`tools/lib/street-character.mjs`). Gandy Street,
+   High Street, Cathedral Yard and Close come from photo fact sheets; South Street, Fore Street, Palace Gate and Southernhay
+   from general knowledge only (DECISIONS 28) and need checking by someone who knows them. Every other street is still
+   plain generated fronts. Fronts are flat (no cornice depth).
+3. **Kerb lines are blobby**: the ground coverage image is 1 m per pixel. A 0.5 m image would help but costs download size.
+4. **Quay walls are placed by rule** (DECISIONS 29), so some river and canal stretches may have a wall where the real bank
+   differs. The wall is one plain tone, no steps, ladders or rings; where a wall ends there is no end cap. Quay paving is
+   plain, not setts.
+5. **Bridges** are now flat decks with railings or parapets, but all the same plain design, and their approaches are untidy
+   in places. Passages under buildings are still flat ground.
+6. **City view**: trees and night lights are in, but the lamp glow is faint and there are still no labels.
+7. **Mol's neighbour** is a plain block; House That Moved and St Mary Steps are not modelled. Castle Street has no preset.
+8. **No vehicles, interiors or boats**; trees are not solid.
 9. Rain is modest; snow does not settle. Winter tree wash shows as stipple at low pixel ratios.
 10. Mid-zoom camera in narrow streets can hide the walker behind a roof edge. A touch that starts on a HUD button can
-    nudge the walker. `THREE.Clock` deprecation warning on load.
+    nudge the walker.
+- The bridge work was finished by the owner session after its agent was cut off: it passes the route, torture and budget
+  checks, but nobody has done a separate play-through of every bridge.
 - 133 mapped paths are crossed by a wall somewhere, nearly all at the map edge (`CUTS=1 node tools/playtest-walk.mjs route`).
 - Street lamps are mostly generated, not surveyed. Gardens are inferred.
 
@@ -61,12 +67,16 @@ Ranked, most damaging first (from the independent playtest of 18 Dec, `docs/play
 - Budget run: all met (see DECISIONS.md entry 26). Route walk test passes on the final data.
 - Private page for the owner: built with `npm run build && node tools/pack-site.mjs` (binary data as base64 text, because
   the host serves only text and images). Link in MORNING_REPORT.md.
+- Loop 2 (18 Dec): street character presets with setts, hanging signs, lanterns and festoons; Cathedral image screen
+  remodelled with carved figures; vertical quay walls, coping and bollards; trees and night lights in the city view;
+  bridge decks with railings; softer shadows on water. Budgets met: worst 93 draw calls and 200k triangles (high tier),
+  first load 1083 KB, JS 183 KB.
 
 ## What's next
 
 1. A real phone test by the owner; tune quality tiers from what it shows.
 2. Loop again: play, list the ten weakest (start from "What's rough"), fix, repeat.
-3. Street character for High Street and Gandy Street; quay wall; city-view trees and night lights.
+3. A second independent playtest (phone and desktop), covering the new bridges and quay edge.
 4. Bake landmark colliders in the build instead of deriving them at load.
 5. Shop names (needs Overpass); LiDAR direct from the Environment Agency (needs hosts approved).
 
