@@ -22,7 +22,7 @@ export class World {
     for (const c of m.chunks) this.chunks.set(c.k, { ...c, x: c.cx * CH, z: c.cz * CH, lo: null, hi: null, cover: null, coverState: 0, mats: [], want: 0 });
     for (const l of m.landmarks || []) this.landmarks.push({ ...l, loObj: null, hiObj: null, want: 0 });
     if (m.heights) {
-      try { const b = await (await fetch(this.base + m.heights.file)).arrayBuffer(); this.coarse = { ...m.heights, h: new Float32Array(b) }; } catch (e) { console.warn('heights.bin failed', e); }
+      try { const b = await this.fetchBytes(m.heights.file); this.coarse = { ...m.heights, h: new Float32Array(b) }; } catch (e) { console.warn('heights.bin failed', e); }
     }
     // "unpainted paper": one big sheet under everything, so the edge of the mapped area (and chunks still loading) never shows sky
     let low = Infinity; if (this.coarse) for (const h of this.coarse.h) if (h < low) low = h; if (!isFinite(low)) low = 0;
@@ -135,7 +135,13 @@ export class World {
       this.fetching++; t.run().catch((e) => { console.warn('[world] load failed:', e.message); }).finally(() => { this.fetching--; });
     }
   }
-  async fetchBin(url) { const r = await fetch(this.base + url); if (!r.ok) throw new Error(url + ' HTTP ' + r.status); return unpackChunk(await r.arrayBuffer()); }
+  async fetchBin(url) { return unpackChunk(await this.fetchBytes(url)); }
+  /** Binary file as an ArrayBuffer. Hosts that only serve text and images get a base64 copy (`file.bin.txt`, made by tools/pack-site.mjs; window.__LX_B64 switches it on). */
+  async fetchBytes(url) {
+    const b64 = typeof window !== 'undefined' && window.__LX_B64, r = await fetch(this.base + url + (b64 ? '.txt' : '')); if (!r.ok) throw new Error(url + ' HTTP ' + r.status);
+    if (!b64) return r.arrayBuffer();
+    const bin = atob(await r.text()), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out.buffer;
+  }
 
   async loadChunk(c, level) {
     const rec = c[level]; rec.state = 'loading';
