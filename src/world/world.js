@@ -16,6 +16,7 @@ export class World {
     this.queue = []; this.fetching = 0; this.activate = []; this.version = 0;       // version bumps when visible geometry changes (shadow redraw)
     this.manifest = null; this.coarse = null; this.focus = new THREE.Vector3(1e9, 0, 1e9); this.lastPlan = -1e9; this.planned = false;
     this.failed = new Set();
+    this.far = { dirty: false, last: 0, trees: null, lamps: new Float32Array(0), version: 0 };   // far scenery from the lo chunks (city view)
   }
   async load() {
     const m = this.manifest = await (await fetch(this.base + 'manifest.json')).json();
@@ -90,6 +91,8 @@ export class World {
       this.focus.copy(f); this.lastPlan = now; this.qv = app.quality.version; this.plan(q, app.viewHeight || 0);
     }
     this.pump();
+    if (this.far.dirty && now - this.far.last > 400) this.rebuildFar(q);
+    else if (this.far.trees && this.far.density !== q.treeDensity) { this.far.density = q.treeDensity; setTreeDensity(this.far.trees, q.treeDensity); }
     // put at most a couple of finished objects on screen per frame (their first render uploads the buffers)
     let budget = 2;
     while (this.activate.length && budget > 0) { const fn = this.activate.shift(); budget -= fn() || 1; }
@@ -147,13 +150,14 @@ export class World {
     const rec = c[level]; rec.state = 'loading';
     let file; try { file = await this.fetchBin(`chunks/${c.k}.${level}.bin`); } catch (e) { rec.state = 'failed'; this.failed.add(c.k); throw e; }
     const { json, get } = file, group = new THREE.Group(); group.name = c.k + '.' + level; let tris = 0;
-    if (level === 'lo') rec.tops = (json.meshes || []).filter(d => d.count).map(d => roofGrid(d, get));
+    if (level === 'lo') { rec.tops = (json.meshes || []).filter(d => d.count).map(d => roofGrid(d, get)); rec.farTrees = json.trees ? get(json.trees)?.slice() : null; rec.farLamps = json.lamps ? get(json.lamps)?.slice() : null; }
     for (const d of json.meshes || []) { if (!d.count) continue; const m = inkMesh(d, get); tris += d.count / 3; group.add(m); }
     const gj = json.ground; let gmesh = null;
     if (gj) {
       const h = get(gj.heights).slice(); rec.ground = { h, n: gj.n, step: gj.step };
       const mat = groundMaterial(c.cover || blankCover(), c.cx, c.cz, gj.setts); c.mats.push(mat);
-      gmesh = new THREE.Mesh(groundGeometry(c.cx, c.cz, gj.n, gj.step, h), mat); gmesh.matrixAutoUpdate = false; gmesh.userData.ground = true; group.add(gmesh);
+      const geo = groundGeometry(c.cx, c.cz, gj.n, gj.step, h); if (gj.warp) warpGround(geo, get(gj.warp), gj.n, gj.step * 0.75 + 2);
+      gmesh = new THREE.Mesh(geo, mat); gmesh.matrixAutoUpdate = false; gmesh.userData.ground = true; group.add(gmesh);
     }
     if (level === 'hi') {
       const cols = json.colliders ? get(json.colliders)?.slice() : null, trees = json.trees ? get(json.trees)?.slice() : null;
@@ -170,6 +174,7 @@ export class World {
       if (c[level] !== rec) { this.disposeGroup(group); return 0; }
       if (c.want < (level === 'hi' ? 2 : 1)) { this.disposeGroup(group); c[level] = null; return 0; }
       this.group.add(group); rec.active = true; rec.state = 'active'; this.version++;
+      this.far.dirty = true;
       if (level === 'hi') {
         this.colliders.add(c.k, rec.colliders);
         if (c.lo?.group) { const lo = c.lo.group; this.app.afterFrames(2, () => { if (c.hi === rec) lo.visible = false; this.version++; }); }
@@ -181,8 +186,31 @@ export class World {
     const rec = c[level]; if (!rec) return;
     if (rec.group) { this.group.remove(rec.group); c.mats = c.mats.filter(m => !rec.group.children.some(o => o.material === m)); this.disposeGroup(rec.group); }
     if (level === 'hi') { this.colliders.remove(c.k); if (c.lo?.group) c.lo.group.visible = true; }
-    c[level] = null; this.version++;
+    c[level] = null; this.version++; this.far.dirty = true;
   }
+  /** Far scenery: ONE tree mesh for every chunk that shows only its lo level (so trees never double up with a hi chunk's own), and the
+   *  lamp positions of all loaded lo chunks for the night glow of the city view (life/lamps.js reads `farLamps()`). */
+  rebuildFar(q) {
+    const F = this.far; F.dirty = false; F.last = performance.now();
+    let nt = 0, nl = 0; const cs = [];
+    for (const c of this.chunks.values()) { if (!c.lo?.active) continue; cs.push(c); if (!c.hi?.active && c.lo.farTrees) nt += c.lo.farTrees.length / 5; if (c.lo.farLamps) nl += c.lo.farLamps.length / 2; }
+    const T = new Float32Array(nt * 6), L = new Float32Array(nl * 3); let t = 0, l = 0;
+    for (const c of cs) {
+      const g = c.lo.ground, hAt = (x, z) => g ? bilinear(g.h, g.n, g.n, (x - c.x) / g.step, (z - c.z) / g.step) : this.heightAt(x, z);
+      const a = c.lo.farTrees, b = c.lo.farLamps;
+      if (a && !c.hi?.active) for (let i = 0; i < a.length; i += 5) { T[t++] = c.x + a[i] / 100; T[t++] = c.z + a[i + 1] / 100; T[t++] = a[i + 2] / 10; T[t++] = a[i + 3] / 10; T[t++] = a[i + 4] / 65535; T[t++] = 0; }
+      if (b) for (let i = 0; i < b.length; i += 2) { const x = c.x + b[i] / 10, z = c.z + b[i + 1] / 10; L[l++] = x; L[l++] = hAt(x, z); L[l++] = z; }
+    }
+    if (F.trees) { this.group.remove(F.trees); F.trees.geometry.dispose(); F.trees = null; }
+    if (nt) {
+      const d = this.coarse, box = d ? new THREE.Box3(new THREE.Vector3(d.x0, -10, d.z0), new THREE.Vector3(d.x0 + (d.nx - 1) * d.step, 120, d.z0 + (d.nz - 1) * d.step)) : new THREE.Box3(new THREE.Vector3(-4000, -10, -4000), new THREE.Vector3(4000, 120, 4000));
+      F.trees = makeTrees(T, (x, z) => this.heightAt(x, z), box);
+      if (F.trees) { F.trees.name = 'far-trees'; F.trees.layers.disable(2); F.density = q.treeDensity; setTreeDensity(F.trees, q.treeDensity); this.group.add(F.trees); }
+    }
+    F.lamps = L; F.version++; this.version++;
+  }
+  /** Lamp positions [x,y,z,...] of every loaded lo chunk + a version that changes when the list does. */
+  farLamps() { return this.far; }
   async loadCoverFor(c) {
     c.coverState = 1;
     try { const t = await loadCover(`${this.base}ground/${c.k}.png`); if (c.coverState !== 1) { t.dispose(); return; }
@@ -252,6 +280,16 @@ function wallBases(meshes, get, heightAt) {
     }
   }
   return out.length ? new Float32Array(out) : null;
+}
+/** Quaysides: `ground.warp` = [node, x, y, z, ...] moves drawn ground vertices (never the walking heights) onto the quay line, the bank
+ *  nodes at the top and the water nodes at the foot, so the drop to the water is vertical. The skirt copies of border nodes follow. */
+function warpGround(geo, w, n, drop) {
+  const pos = geo.attributes.position.array, skirt = new Map(); let b = 0;
+  for (let i = 0; i < n - 1; i++) skirt.set(i, b++); for (let j = 0; j < n - 1; j++) skirt.set(j * n + n - 1, b++);
+  for (let i = n - 1; i > 0; i--) skirt.set((n - 1) * n + i, b++); for (let j = n - 1; j > 0; j--) skirt.set(j * n, b++);
+  for (let k = 0; k + 3 < w.length; k += 4) { const v = w[k], x = w[k + 1], y = w[k + 2], z = w[k + 3]; pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z;
+    const s = skirt.get(v); if (s !== undefined) { const o = (n * n + s) * 3; pos[o] = x; pos[o + 1] = y - drop; pos[o + 2] = z; } }
+  geo.attributes.position.needsUpdate = true;
 }
 function chunkDist(c, x, z) { const dx = Math.max(c.x - x, 0, x - c.x - CH), dz = Math.max(c.z - z, 0, z - c.z - CH); return Math.hypot(dx, dz); }
 function bilinear(h, nx, nz, fx, fz) {

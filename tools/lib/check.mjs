@@ -23,7 +23,7 @@ export function checkWorld(dir = 'public/data') {
     let zeroN = 0;
     for (let i = 0; i < n; i++) {
       if (pm[i * 4] >= PALETTE.length) { fail(`${what}: palette index ${pm[i * 4]} out of range`); break; }
-      if (pm[i * 4 + 3] > 11) { fail(`${what}: kind ${pm[i * 4 + 3]} out of range`); break; }
+      if (pm[i * 4 + 3] > 12) { fail(`${what}: kind ${pm[i * 4 + 3]} out of range`); break; }
       if (!nrm[i * 3] && !nrm[i * 3 + 1] && !nrm[i * 3 + 2]) zeroN++;
       const y = m.origin[1] + pos[i * 3 + 1] * 0.02; if (y < -30 || y > 250) { fail(`${what}: vertex y ${y.toFixed(1)} out of range`); break; }
     }

@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { COMMON_VERT, COMMON_FRAG, COMMON_UNIFORMS, U } from '../engine/glsl.js';
 
 const MAX = 160, RANGE = 150, H = 4.6;
-let posts, glows, aL, key = '', last = -9;
+let posts, glows, aL, key = '', last = -9, far = null, farVersion = -1;
 
 export function init(app) {
   const parts = [new THREE.CylinderGeometry(0.045, 0.07, H, 5).translate(0, H / 2, 0), new THREE.CylinderGeometry(0.1, 0.1, 0.5, 5).translate(0, 0.25, 0),
@@ -35,12 +35,27 @@ export function init(app) {
     fragmentShader: /* glsl */`uniform vec3 uGlow; uniform float uLit, uRain, uWet; varying vec2 vQ; varying float vPool, vFade;
       void main(){ float d = length(vQ); float a = vPool > 0.5 ? pow(max(0.0, 1.0 - d), 1.8) * (0.26 + 0.14 * uWet) : pow(max(0.0, 1.0 - d), 2.4) * (0.5 + 0.35 * uRain);
         gl_FragColor = vec4(uGlow * a * uLit * vFade, 1.0); }` }));
+  // city view after dark: one flat warm pool per lamp of every loaded lo chunk (positions from world.farLamps()), ONE additive draw call
+  const fg = new THREE.InstancedBufferGeometry();
+  fg.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, -1, 1, 0, 1, 1, 0, -1, -1, 0, -1, -1, 0, 1, 1, 0, 1], 3)); fg.instanceCount = 0;
+  far = new THREE.Mesh(fg, new THREE.ShaderMaterial({ name: 'city-glow', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uGlow: U.uGlow, uLit: U.uLit, uUp: { value: 0 } },
+    vertexShader: /* glsl */`attribute vec3 aL; uniform float uUp; varying vec2 vQ; varying float vS;
+      void main(){ vQ = position.xz; float h = fract(sin(dot(aL.xz, vec2(12.9898, 78.233))) * 43758.5453); vS = 0.75 + 0.5 * h;
+        vec3 wp = aL + vec3(position.x * 11.0, 0.8, position.z * 11.0); gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0); }`,
+    fragmentShader: /* glsl */`uniform vec3 uGlow; uniform float uLit, uUp; varying vec2 vQ; varying float vS;
+      void main(){ float d = length(vQ), pool = pow(max(0.0, 1.0 - d), 2.0) * 0.5, core = (1.0 - smoothstep(0.04, 0.15, d)) * 0.55;
+        gl_FragColor = vec4((uGlow * vec3(1.0, 0.72, 0.42) * pool + uGlow * vec3(1.0, 0.9, 0.7) * core) * vS * uLit * uUp, 1.0); }` }));
+  far.frustumCulled = false; far.matrixAutoUpdate = false; far.name = 'city-glow'; far.renderOrder = 951; far.visible = false; app.scene.add(far);
   for (const m of [posts, glows]) { m.frustumCulled = false; m.matrixAutoUpdate = false; app.scene.add(m); } posts.name = 'lamps'; glows.name = 'lamp-glow'; glows.renderOrder = 950;
 }
 
 export function update(dt, app) {
   if (!posts || !app.world) return;
   glows.visible = U.uLit.value > 0.02 && (app.viewHeight || 0) < 400; posts.visible = (app.viewHeight || 0) < 200;
+  const up = Math.min(1, Math.max(0, ((app.viewHeight || 0) - 120) / 80)); far.visible = U.uLit.value > 0.02 && up > 0; far.material.uniforms.uUp.value = up;
+  const F = far.visible && app.world.farLamps?.();
+  if (F && F.version !== farVersion) { farVersion = F.version; const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', far.geometry.attributes.position);   // a fresh geometry: three.js fixes the instance limit at first use
+    g.setAttribute('aL', new THREE.InstancedBufferAttribute(F.lamps, 3)); g.instanceCount = F.lamps.length / 3; far.geometry.dispose(); far.geometry = g; }
   const t = app.time || 0; if (t - last < 1) return; last = t;
   const p = app.player || {}, fx = p.x ?? app.world.focus.x, fz = p.z ?? app.world.focus.z, data = app.world.hiData();
   const k = data.length + ':' + Math.round(fx / 15) + ',' + Math.round(fz / 15); if (k === key) return; key = k;

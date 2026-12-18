@@ -172,6 +172,14 @@ void main() {
       inkA = max(l, pp) * 0.13 * (1.0 - smoothstep(0.08, 0.3, max(fw, fa)));
       base *= 0.985 + 0.03 * hash12(vec2(floor(a + 0.5), row)) * (1.0 - smoothstep(0.1, 0.4, max(fw, fa)));   // block-to-block tone
     }
+  } else if (kind == 12) {                                    // far block wall (lo chunks): plain by day, a sparse speckle of lit windows after dark
+    if (uLit > 0.01 && an.y < 0.3) {
+      float al = n.z * vWp.x - n.x * vWp.z, fw = max(fwidth(al), fwidth(vWp.y));
+      vec2 q = vec2(al / 2.7 + seed * 0.37, vWp.y / 3.1), ce = floor(q), f = fract(q) - vec2(0.5, 0.45);
+      float hc = hash12(ce + seed), on = step(hc, uLit * 0.42);
+      float inside = (1.0 - smoothstep(0.19, 0.19 + fw / 2.7, abs(f.x))) * (1.0 - smoothstep(0.24, 0.24 + fw / 3.1, abs(f.y)));
+      em = on * mix(inside * 0.9, 0.2, smoothstep(0.7, 2.2, fw)); emCol = mix(uGlow, vec3(1.0, 0.9, 0.7), fract(hc * 7.3) * 0.6);
+    }
   } else if (kind == 7) {                                     // glass: pale wash by day, glowing after dark
     base = mix(base, pal(${P('white')}.0), 0.25 + 0.15 * vnoise(p2 * 1.7));
     em = min(1.0, uLit * 2.2) * (0.72 + 0.2 * vnoise(p2 * 0.8 + seed)); emCol = mix(uGlow, vec3(1.0, 0.9, 0.72), 0.3);

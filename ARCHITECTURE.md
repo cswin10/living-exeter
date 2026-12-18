@@ -131,3 +131,24 @@ Auto quality starts at medium, steps down when the 2 s average frame time > 22 m
   (R, G, B unchanged; chunks without setts stay RGB). `ground.setts` in the hi chunk json = direction of the sett-paved street
   (radians, `atan2(dz, dx)`), so rows run across it.
 - Module order is now `..., signs, lamps, dressing, rain, ...`.
+
+## Additions: quaysides, far trees, night city (loop 2)
+- **Quaysides.** A 4 m height grid cannot hold a vertical drop, so `build-world.mjs` (section 3) sorts every water-polygon edge into
+  *soft* (green or a garden within 5.5 m, narrow channels, under bridges: the bank ring is pulled down to the water as before) and
+  *hard* (paving or road beside open water). At hard edges the bank nodes keep their height and the neighbouring water nodes are
+  **lifted** to it in `ground.heights`, which is therefore the WALKING height: level right up to the edge.
+- **`ground.warp`** (hi and lo chunk json, optional): buffer name of f32 `[node index (j*n+i), x, y, z] x count`: where the DRAWN vertex
+  of that ground node goes. hi: bank nodes go to the top of the quay line (0.5 m out from the water-polygon edge), lifted water
+  nodes to its foot at water level, so the drop is vertical. lo: every node of a 16 m cell that straddles any shore goes to the shore
+  line. `world.js` `warpGround()` applies it to the mesh (and its skirt) only; `heightAt` never sees it. `heights.bin` and the lo
+  `ground.heights` hold the drawn height (water level at lifted nodes).
+- **Quay wall** (in the hi `buildings` mesh, `quay_stone`): face (kind 6) 0.6 m out from the edge from 0.6 m below the water to the
+  quay top, plus a coping 7 cm proud; lo `blocks` gets the face only. Bollards (plain iron posts, solid) stand every 9 m along hard
+  edges inside the Exeter Quay box (x -118..66, z 408..566). A short `bridge` path with an end in the water is a landing stage:
+  low deck, not walkable.
+- **lo chunk json, optional:** `trees` = u16 x5 `[x cm, z cm from the chunk corner, height dm, crown radius dm, seed * 65535]` (three
+  quarters of the hi list); `lamps` = u16 x2 `[x dm, z dm from the chunk corner]` (every lamp and wall lantern).
+  `world.js` keeps ONE `far-trees` mesh (trees.js `makeTrees`) for all chunks showing only their lo level (no shadows; rebuilt when
+  the set changes, so it never doubles a hi chunk's trees) and `world.farLamps()` -> `{ lamps: Float32Array [x,y,z..], version }`.
+- **Night city:** `life/lamps.js` draws one additive `city-glow` call (a warm pool per far lamp) when `viewHeight` > 120 and `uLit` > 0;
+  wall **kind `12`** = far block wall (lo blocks): plain by day, a sparse speckle of lit windows from world position after dark.

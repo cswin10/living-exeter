@@ -179,7 +179,7 @@ log(`classified: ${ways.length} highway ways, ${buildingPolys.length} buildings,
 // =====================================================================================================================
 // 3. Ground heights: level water, raise bridge decks
 // =====================================================================================================================
-const WATER_NODE = new Uint8Array(NX * NZ);
+const WATER_NODE = new Uint8Array(NX * NZ); let WLEVEL = null;
 {
   for (const p of waterIdx.items) {
     const b = p.bbox, i0 = Math.max(0, Math.ceil((b[0] - BBOX.x0) / STEP)), i1 = Math.min(NX - 1, Math.floor((b[2] - BBOX.x0) / STEP)), j0 = Math.max(0, Math.ceil((b[1] - BBOX.z0) / STEP)), j1 = Math.min(NZ - 1, Math.floor((b[3] - BBOX.z0) / STEP));
@@ -197,18 +197,84 @@ const WATER_NODE = new Uint8Array(NX * NZ);
       for (let b = Math.max(0, j - 1); b <= Math.min(NZ - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(NX - 1, i + 1); a++) if (WATER_NODE[b * NX + a]) { s += L2[b * NX + a]; n++; }
       LEVEL[j * NX + i] = s / n; } }
   let nW = 0;
-  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-    const o = j * NX + i;
-    if (WATER_NODE[o]) { HG[o] = LEVEL[o]; nW++; continue; }
-    // one ring of bank nodes is pulled down to the water level so the water surface itself stays flat
-    let m = Infinity; for (let b = Math.max(0, j - 1); b <= Math.min(NZ - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(NX - 1, i + 1); a++) if (WATER_NODE[b * NX + a] && LEVEL[b * NX + a] < m) m = LEVEL[b * NX + a];
-    if (m < HG[o]) HG[o] = m;
-  }
+  for (let o = 0; o < NX * NZ; o++) if (WATER_NODE[o]) { HG[o] = LEVEL[o]; nW++; }
+  WLEVEL = LEVEL;
   log(`water: ${nW} height nodes levelled`);
 }
+// ---- shores. A 4 m height grid cannot hold a vertical drop, so:
+//  * soft banks (green beside the water, narrow channels): the ring of bank nodes is pulled down to the water level (a slope);
+//  * hard quaysides (paving/road beside open water): the bank nodes keep their height, and the neighbouring water nodes are LIFTED
+//    to it in HG, so walking height is level right up to the edge. For drawing, both rings of nodes are moved sideways onto the
+//    quay line (`ground.warp` in the hi chunk: the bank nodes at the top, the water nodes at the foot), which makes the drop
+//    vertical; a stone wall face and coping are meshed along the same line (after the colliders, below).
+// a short 'bridge' path with an end in the water is a landing stage (the Butts Ferry pontoon): a low deck at water level, not walkable
+for (const w of ways) if (w.bridge && !w.area && lineLength(w.pts) < 20 && (inWater(w.pts[0][0], w.pts[0][1]) || inWater(w.pts.at(-1)[0], w.pts.at(-1)[1]))) { w.stage = true; w.walk = false; w.clear = 0; }
+const QUAY = { OFF: 0.5, rings: [], grid: new Grid(8), warp: new Map(), lifted: new Map() };
+{
+  const greenIdx = new PolyIndex(32);
+  for (const p of [...greenPolys, ...(ARGS.has('--no-gardens') ? [] : residentialPolys)]) greenIdx.add({ outer: p.outer, inners: p.inners });
+  const nearBridge = (x, z) => onBridgeDeck(x, z) || wayGrid.at(x, z).some(s => s.w.bridge && !s.w.stage && distPointSeg(x, z, s.ax, s.az, s.bx, s.bz) < s.w.hw + 2.5);
+  let hardLen = 0;
+  for (const p of waterIdx.items) for (const r of [p.outer, ...p.inners]) {
+    const n = r.length, E = [], ring = [];
+    for (let i = 0; i < n; i++) { const a = r[i], c = r[(i + 1) % n], l = Math.hypot(c[0] - a[0], c[1] - a[1]);
+      if (l < 0.05) { E.push(null); continue; }
+      let nx = (c[1] - a[1]) / l, nz = -(c[0] - a[0]) / l; const mx = (a[0] + c[0]) / 2, mz = (a[1] + c[1]) / 2;
+      const w1 = inWater(mx + nx * 0.4, mz + nz * 0.4), w2 = inWater(mx - nx * 0.4, mz - nz * 0.4);
+      if (w1 === w2) { E.push(null); continue; }                  // shared by two water polygons (or a sliver): not a shore
+      if (w2) { nx = -nx; nz = -nz; }
+      E.push({ a, c, l, nx, nz }); }                              // (nx, nz) points out over the water
+    const mitre = (u, v) => { if (!u) return [v.nx, v.nz]; const d = 1 + u.nx * v.nx + u.nz * v.nz; return d < 0.5 ? [v.nx, v.nz] : [(u.nx + v.nx) / d, (u.nz + v.nz) / d]; };
+    for (let i = 0; i < n; i++) { const e = E[i]; if (!e) { ring.push(null); continue; }
+      const mA = mitre(E[(i - 1 + n) % n], e), mB = mitre(E[(i + 1) % n], e), k = Math.max(1, Math.ceil(e.l / 4)), { nx, nz } = e;
+      for (let j = 0; j < k; j++) { const t0 = j / k, t1 = (j + 1) / k, L = (t) => [e.a[0] + (e.c[0] - e.a[0]) * t, e.a[1] + (e.c[1] - e.a[1]) * t], M = (t) => [mA[0] + (mB[0] - mA[0]) * t, mA[1] + (mB[1] - mA[1]) * t];
+        const a = L(t0), b = L(t1), mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
+        const hard = inBBox(mx, mz) && !nearBridge(mx, mz) && ![1.5, 3, 5.5].some(d => greenIdx.hit(mx - nx * d, mz - nz * d) || inWater(mx - nx * d, mz - nz * d)) && inWater(mx + nx * 4, mz + nz * 4) && inWater(mx + nx * 8, mz + nz * 8);
+        ring.push({ a, b, ma: M(t0), mb: M(t1), nx, nz, len: e.l / k, hard }); } }
+    for (let i = 0; i < ring.length;) { // a hard stretch shorter than 10 m is not a quay
+      if (!ring[i]?.hard) { i++; continue; } let j = i, len = 0; while (j < ring.length && ring[j]?.hard) len += ring[j++].len;
+      if (len < 10) for (let k = i; k < j; k++) ring[k].hard = false; else hardLen += len; i = j; }
+    for (const s of ring) if (s) QUAY.grid.insertBBox(Math.min(s.a[0], s.b[0]), Math.min(s.a[1], s.b[1]), Math.max(s.a[0], s.b[0]), Math.max(s.a[1], s.b[1]), s);
+    QUAY.rings.push(ring);
+  }
+  const nearestPiece = (x, z, maxD, hardOnly = false) => { let best = null; for (const s of QUAY.grid.query(x - maxD, z - maxD, x + maxD, z + maxD)) { if (hardOnly && !s.hard) continue; const c = closestOnSeg(x, z, s.a[0], s.a[1], s.b[0], s.b[1]); if (c.d <= maxD && (!best || c.d < best.d)) { best = c; best.s = s; } } return best; };
+  const onLine = (c) => { const s = c.s, t = c.t; return [c.x + (s.ma[0] + (s.mb[0] - s.ma[0]) * t) * QUAY.OFF, c.z + (s.ma[1] + (s.mb[1] - s.ma[1]) * t) * QUAY.OFF]; };
+  QUAY.nearest = nearestPiece; QUAY.onLine = onLine;
+  const nb = (i, j, f) => { for (let b = Math.max(0, j - 1); b <= Math.min(NZ - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(NX - 1, i + 1); a++) if (a !== i || b !== j) f(b * NX + a); };
+  const RING1 = new Uint8Array(NX * NZ), LANDHARD = new Uint8Array(NX * NZ);
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const o = j * NX + i; if (!WATER_NODE[o]) nb(i, j, (q) => { if (WATER_NODE[q]) RING1[o] = 1; }); }
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const o = j * NX + i; if (!RING1[o]) continue;
+    let m = Infinity, inland = Infinity; nb(i, j, (q) => { if (WATER_NODE[q]) m = Math.min(m, WLEVEL[q]); else if (!RING1[q]) inland = Math.min(inland, RAW[q]); });
+    const c = nearestPiece(BBOX.x0 + i * STEP, BBOX.z0 + j * STEP, 6.5), h = Math.max(RAW[o], Number.isFinite(inland) ? inland : -Infinity);
+    if (c && c.s.hard && h - m >= 0.35) { HG[o] = h; LANDHARD[o] = 1; const [x, z] = onLine(c); QUAY.warp.set(o, { x, z, ex: c.x, ez: c.z, y: null }); }
+    else if (m < HG[o]) HG[o] = m;
+  }
+  // a hard bank node must have every neighbouring water node moved to the quay foot with it; where one cannot be (the quay ends,
+  // a bridge, a narrow channel) the bank node goes back to being a soft bank, so the change from wall to slope happens on land
+  const footOf = new Map();
+  for (let pass = 0; pass < 4; pass++) { let demoted = 0; footOf.clear();
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const o = j * NX + i; if (!WATER_NODE[o]) continue;
+      let k = 0; nb(i, j, (q) => { if (LANDHARD[q]) k++; }); if (!k) continue;
+      const c = nearestPiece(BBOX.x0 + i * STEP, BBOX.z0 + j * STEP, 6.5, true);
+      if (c) footOf.set(o, onLine(c)); else nb(i, j, (q) => { if (LANDHARD[q]) { LANDHARD[q] = 0; QUAY.warp.delete(q); demoted++; let m = Infinity; nb(q % NX, Math.floor(q / NX), (r) => { if (WATER_NODE[r]) m = Math.min(m, WLEVEL[r]); }); if (m < HG[q]) HG[q] = m; } });
+    }
+    if (!demoted) break; }
+  for (const [o, [x, z]] of footOf) { let s = 0, k = 0; nb(o % NX, Math.floor(o / NX), (q) => { if (LANDHARD[q]) { s += HG[q]; k++; } }); if (!k) continue;
+    QUAY.warp.set(o, { x, z, y: WLEVEL[o] }); QUAY.lifted.set(o, WLEVEL[o]); HG[o] = s / k; }
+  // corners of the quay line: the nearest moved bank node and water node go exactly to the corner, so the drawn ground turns where the wall turns
+  for (const ring of QUAY.rings) for (let i = 0; i < ring.length; i++) { const s = ring[i], t = ring[(i + 1) % ring.length];
+    if (!s?.hard || !t?.hard || s.nx * t.nx + s.nz * t.nz > 0.99 || Math.hypot(s.b[0] - t.a[0], s.b[1] - t.a[1]) > 0.01) continue;
+    const cx = s.b[0] + s.mb[0] * QUAY.OFF, cz = s.b[1] + s.mb[1] * QUAY.OFF, ci = Math.round((cx - BBOX.x0) / STEP), cj = Math.round((cz - BBOX.z0) / STEP);
+    for (const wet of [false, true]) { let best = null, bd = 4;
+      for (let b = cj - 2; b <= cj + 2; b++) for (let a = ci - 2; a <= ci + 2; a++) { const w = QUAY.warp.get(b * NX + a); if (!w || (w.y !== null) !== wet || w.corner) continue; const d = Math.hypot(w.x - cx, w.z - cz); if (d < bd) { bd = d; best = w; } }
+      if (best) { best.x = cx; best.z = cz; best.corner = true; if (!wet) { best.ex = s.b[0]; best.ez = s.b[1]; } } }
+  }
+  log(`quays: ${Math.round(hardLen)} m of hard water edge, ${QUAY.warp.size} ground nodes moved onto the quay line, ${QUAY.lifted.size} lifted for walking`);
+}
+const HG_PRE_BRIDGE = HG.slice();
 { // bridge decks: connected bridge ways that cross water get a deck interpolated between their abutments
   const key = (p) => `${Math.round(p[0] * 10)},${Math.round(p[1] * 10)}`;
-  const bw = ways.filter(w => w.bridge && !w.area), ends = new Map();
+  const bw = ways.filter(w => w.bridge && !w.area && !w.stage), ends = new Map();
   for (const w of bw) for (const p of [w.pts[0], w.pts.at(-1)]) { const k = key(p); if (!ends.has(k)) ends.set(k, { p, ways: [], h: 0, fixed: false }); ends.get(k).ways.push(w); }
   const comp = new Map(); let nc = 0;
   for (const w of bw) { if (comp.has(w)) continue; const stack = [w]; comp.set(w, nc); while (stack.length) { const c = stack.pop(); for (const p of [c.pts[0], c.pts.at(-1)]) for (const o of ends.get(key(p)).ways) if (!comp.has(o)) { comp.set(o, nc); stack.push(o); } } nc++; }
@@ -236,6 +302,8 @@ const WATER_NODE = new Uint8Array(NX * NZ);
   }
   log(`bridges: ${bw.length} bridge ways, ${overWater.filter(Boolean).length} groups over water, ${raised} height nodes raised`);
 }
+for (const o of [...QUAY.warp.keys()]) if (HG[o] !== HG_PRE_BRIDGE[o]) { QUAY.warp.delete(o); QUAY.lifted.delete(o); } // under a bridge deck: leave alone
+const BRIDGED = new Uint8Array(NX * NZ); for (let o = 0; o < NX * NZ; o++) if (HG[o] !== HG_PRE_BRIDGE[o]) BRIDGED[o] = 1;
 
 // =====================================================================================================================
 // 4. Landmarks hook
@@ -644,7 +712,7 @@ function meshBlock(b, M) { // LO: simplified footprint, flat top at mid-roof hei
   const holes = b.cornerInners.filter(h => Math.abs(ringArea(h)) > 80).map(h => simplifyRing(h, 1.5)).filter(Boolean).map(h => (ringArea(h) > 0 ? h.reverse() : h));
   const top = b.eaveY + (b.roof === 'flat' ? b.parapet : b.rise * 0.45), bot = b.yMin - 1;
   for (const r of [ring, ...holes]) for (let i = 0; i < r.length; i++) { const a = r[i], c = r[(i + 1) % r.length], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz); if (len < 0.05) continue;
-    M.quad([a[0], bot, a[1]], [c[0], bot, c[1]], [c[0], top, c[1]], [a[0], top, a[1]], [dz / len, 0, -dx / len], b.wallPal, 0, b.seed, b.shade); }
+    M.quad([a[0], bot, a[1]], [c[0], bot, c[1]], [c[0], top, c[1]], [a[0], top, a[1]], [dz / len, 0, -dx / len], b.wallPal, 12, b.seed, b.shade); }
   for (const [p, q, s] of triangulate(ring, holes)) M.tri([p[0], top, p[1]], [q[0], top, q[1]], [s[0], top, s[1]], UP, b.roofPal, 5, b.seed, b.roofShade);
   M.endObject();
 }
@@ -733,6 +801,49 @@ for (let i = 0; i + 3 < LM.colliders.length; i += 4) addCollider(LM.colliders[i]
 { const m = 6, x0 = BBOX.x0 + m, x1 = BBOX.x1 - m, z0 = BBOX.z0 + m, z1 = BBOX.z1 - m; // world edge (never dropped)
   for (const [a, b, c, d] of [[x0, z0, x1, z0], [x1, z0, x1, z1], [x1, z1, x0, z1], [x0, z1, x0, z0]]) addCollider(a, b, c, d, 'boundary', null); }
 log(`colliders: ${JSON.stringify(colliderStats)} — barrier strips: ${nBarrierTris} triangles`);
+
+// ---- quay walls: a stone face from below the water to the quay top, with a slightly proud coping, along every hard water edge
+// (see section 3); plain iron bollards along the Exeter Quay frontage.
+{ const pal = P('quay_stone'), iron = P('iron'), FACE = QUAY.OFF + 0.1, C0 = -0.4, C1 = QUAY.OFF + 0.18, PROUD = 0.07; let nT = 0, nBoll = 0, wallLen = 0;
+  const levelNear = (x, z) => { const i = Math.round((x - BBOX.x0) / STEP), j = Math.round((z - BBOX.z0) / STEP); let best = null, bd = Infinity;
+    for (let b = Math.max(0, j - 2); b <= Math.min(NZ - 1, j + 2); b++) for (let a = Math.max(0, i - 2); a <= Math.min(NX - 1, i + 2); a++) if (WATER_NODE[b * NX + a]) { const d = Math.hypot(BBOX.x0 + a * STEP - x, BBOX.z0 + b * STEP - z); if (d < bd) { bd = d; best = WLEVEL[b * NX + a]; } }
+    return best; };
+  const inQuayFrontage = (x, z) => x > -118 && x < 66 && z > 408 && z < 566;
+  for (const ring of QUAY.rings) { let u = 0, sinceBoll = 4.5; const touched = new Set();
+    for (let i = 0; i < ring.length;) { // far version: the wall face only, up to four pieces of one straight edge at a time
+      const s = ring[i]; if (!s || !s.hard) { i++; continue; } let j = i + 1; while (j < ring.length && j < i + 4 && ring[j]?.hard && ring[j].nx === s.nx && ring[j].nz === s.nz) j++;
+      const e = ring[j - 1], a = s.a, b = e.b, mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, W = levelNear(mx + s.nx * 3, mz + s.nz * 3), c = chunkAt(mx, mz), ya = hAt(a[0], a[1]), yb = hAt(b[0], b[1]); i = j;
+      if (W === null || !c || Math.max(ya, yb) - W < 0.3) continue; touched.add(c.lo);
+      c.lo.quad([a[0] + s.ma[0] * FACE, W - 0.6, a[1] + s.ma[1] * FACE], [b[0] + e.mb[0] * FACE, W - 0.6, b[1] + e.mb[1] * FACE], [b[0] + e.mb[0] * FACE, Math.max(yb, W) + PROUD, b[1] + e.mb[1] * FACE], [a[0] + s.ma[0] * FACE, Math.max(ya, W) + PROUD, a[1] + s.ma[1] * FACE], [s.nx, 0, s.nz], pal, 0, 41, [150, 150, 196, 196]);
+    }
+    for (const s of ring) { if (!s || !s.hard) { u = 0; sinceBoll = 4.5; continue; }
+      const { a, b, ma, mb, nx, nz, len } = s, mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, W = levelNear(mx + nx * 3, mz + nz * 3), c = chunkAt(mx, mz);
+      const ta = hAt(a[0], a[1]), tb = hAt(b[0], b[1]); if (W === null || !c || Math.max(ta, tb) - W < 0.3) { u = 0; continue; }
+      const M = c.hi, t0 = M.tris, bot = W - 0.6, pt = (e, m, d, y) => [e[0] + m[0] * d, y, e[1] + m[1] * d]; touched.add(M);
+      const ya = Math.max(ta, W + 0.05), yb = Math.max(tb, W + 0.05), seed = 41;
+      M.quad(pt(a, ma, FACE, bot), pt(b, mb, FACE, bot), pt(b, mb, FACE, yb), pt(a, ma, FACE, ya), [nx, 0, nz], pal, 6, seed, [150, 150, 192, 192], [[u, 0], [u + len, 0], [u + len, yb - bot], [u, ya - bot]]);
+      M.quad(pt(a, ma, C0, ya + PROUD), pt(b, mb, C0, yb + PROUD), pt(b, mb, C1, yb + PROUD), pt(a, ma, C1, ya + PROUD), UP, pal, 0, seed, 214);                     // coping top
+      M.quad(pt(a, ma, C1, ya - 0.22), pt(b, mb, C1, yb - 0.22), pt(b, mb, C1, yb + PROUD), pt(a, ma, C1, ya + PROUD), [nx, 0, nz], pal, 0, seed, 200);               // its face over the water
+      M.quad(pt(a, ma, C1, ya - 0.22), pt(b, mb, C1, yb - 0.22), pt(b, mb, FACE, yb - 0.22), pt(a, ma, FACE, ya - 0.22), [0, -1, 0], pal, 0, seed, 150);              // underside (shadow line)
+      M.quad(pt(a, ma, C0, ya - 0.05), pt(b, mb, C0, yb - 0.05), pt(b, mb, C0, yb + PROUD), pt(a, ma, C0, ya + PROUD), [-nx, 0, -nz], pal, 0, seed, 190);             // landward lip
+      u += len; if (u > 300) u = 0; wallLen += len; nT += M.tris - t0;
+      sinceBoll += len;
+      if (sinceBoll >= 9 && inQuayFrontage(mx, mz)) { sinceBoll = 0; // bollard: a plain tapered iron post with a cap, 1.1 m back from the edge
+        const m = [(ma[0] + mb[0]) / 2, (ma[1] + mb[1]) / 2], bx = mx - m[0] * 1.1, bz = mz - m[1] * 1.1, g = hAt(bx, bz), tx = -nz, tz = nx, t1 = M.tris;
+        if (!inBuilding(bx, bz) && !inLandmark(bx, bz) && !inClearance(bx, bz)) {
+          const cor = (w, y) => [[bx - tx * w - nx * w, y, bz - tz * w - nz * w], [bx + tx * w - nx * w, y, bz + tz * w - nz * w], [bx + tx * w + nx * w, y, bz + tz * w + nz * w], [bx - tx * w + nx * w, y, bz - tz * w + nz * w]];
+          const B0 = cor(0.13, g - 0.1), B1 = cor(0.1, g + 0.74), K0 = cor(0.14, g + 0.74), K1 = cor(0.12, g + 0.88), nrm = [[-nx, 0, -nz], [tx, 0, tz], [nx, 0, nz], [-tx, 0, -tz]];
+          for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; M.quad(B0[i], B0[j], B1[j], B1[i], nrm[i], iron, 0, 7, [150, 150, 190, 190]); M.quad(K0[i], K0[j], K1[j], K1[i], nrm[i], iron, 0, 7, 200); }
+          M.quad(K1[0], K1[1], K1[2], K1[3], UP, iron, 0, 7, 225);
+          for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; emitRun(B0[i][0], B0[i][2], B0[j][0], B0[j][2], 'barrier'); }
+          nBoll++; nT += M.tris - t1;
+        }
+      }
+    }
+    for (const M of touched) M.endObject();
+  }
+  log(`quay walls: ${Math.round(wallLen)} m, ${nBoll} bollards, ${nT} triangles`);
+}
 
 // =====================================================================================================================
 // 9. Trees, lamps, walk lines
@@ -923,24 +1034,44 @@ log('ground PNGs written');
 // =====================================================================================================================
 // 12. Write chunks, heights, manifest, places
 // =====================================================================================================================
-function groundGrid(cx, cz, n, step) { const out = new Float32Array(n * n), i0 = (cx * CHUNK - BBOX.x0) / STEP, j0 = (cz * CHUNK - BBOX.z0) / STEP, k = step / STEP;
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) out[j * n + i] = Math.round(HG[(j0 + j * k) * NX + i0 + i * k] * 100) / 100; return out; }
+// HG is the WALKING height; `visual` gives the drawn height (water nodes lifted for a quay go back to the water level)
+const visualH = (o) => QUAY.lifted.has(o) ? QUAY.lifted.get(o) : HG[o];
+function groundGrid(cx, cz, n, step, visual = false) { const out = new Float32Array(n * n), i0 = (cx * CHUNK - BBOX.x0) / STEP, j0 = (cz * CHUNK - BBOX.z0) / STEP, k = step / STEP;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const o = (j0 + j * k) * NX + i0 + i * k; out[j * n + i] = Math.round((visual ? visualH(o) : HG[o]) * 100) / 100; } return out; }
+/** `ground.warp`: [node index (j*n+i), x, y, z] x count: where the DRAWN ground vertex of that node goes. hi (4 m): the quay nodes of section 3.
+ *  lo (16 m): every node of a cell that straddles a shore goes to the shore line (bank nodes at the bank height there, water nodes at the
+ *  water level), so far water is flat and far quays drop vertically too. */
+function groundWarp(cx, cz, n, step) { const out = [], i0 = (cx * CHUNK - BBOX.x0) / STEP, j0 = (cz * CHUNK - BBOX.z0) / STEP, k = step / STEP;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const gi = i0 + i * k, gj = j0 + j * k, o = gj * NX + gi;
+    if (k === 1) { const w = QUAY.warp.get(o); if (w) out.push(j * n + i, r2(w.x), r2(w.y ?? hAt(w.ex, w.ez)), r2(w.z)); continue; }
+    if (BRIDGED[o]) continue; const wet = WATER_NODE[o]; let other = false;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const q = Math.min(NZ - 1, Math.max(0, gj + b * k)) * NX + Math.min(NX - 1, Math.max(0, gi + a * k)); if (!BRIDGED[q] && WATER_NODE[q] !== wet) other = true; }
+    if (!other) continue;
+    const c = QUAY.nearest(BBOX.x0 + gi * STEP, BBOX.z0 + gj * STEP, step * 1.45); if (!c) continue;
+    const [x, z] = QUAY.onLine(c); out.push(j * n + i, r2(x), r2(wet ? WLEVEL[o] : hAt(c.x - c.s.nx * 0.2, c.z - c.s.nz * 0.2)), r2(z)); }
+  return Float32Array.from(out); }
 const gz = (buf) => zlib.gzipSync(buf, { level: 9 }).length;
-const manifestChunks = [];
+const manifestChunks = [], LO_TREE_SHARE = 0.75;
 for (const c of chunks.values()) {
   const gh = groundGrid(c.cx, c.cz, 65, 4), yMid = Math.round((Math.min(...gh) + Math.max(...gh)) / 2);
   const origin = [c.cx * CHUNK + CHUNK / 2, yMid, c.cz * CHUNK + CHUNK / 2];
   const hi = c.hi.finish('buildings', origin), lo = c.lo.finish('blocks', origin);
-  const hiBin = packChunk({ v: 1, cx: c.cx, cz: c.cz, meshes: [hi.desc], ground: { n: 65, step: 4, heights: 'ground_h', ...(c.setts !== null ? { setts: c.setts } : {}) }, trees: 'trees', colliders: 'colliders',
+  const warp = groundWarp(c.cx, c.cz, 65, 4), loWarp = groundWarp(c.cx, c.cz, 17, 16);
+  const hiBin = packChunk({ v: 1, cx: c.cx, cz: c.cz, meshes: [hi.desc], ground: { n: 65, step: 4, heights: 'ground_h', ...(warp.length ? { warp: 'ground_w' } : {}), ...(c.setts !== null ? { setts: c.setts } : {}) }, trees: 'trees', colliders: 'colliders',
     walk: c.walk, labels: c.labels, lamps: c.lamps, dressing: c.dressing, landmarks: c.landmarks },
-  { ...hi.buffers, ground_h: gh, trees: Float32Array.from(c.trees), colliders: Float32Array.from(c.colliders) });
-  const loBin = packChunk({ v: 1, cx: c.cx, cz: c.cz, meshes: [lo.desc], ground: { n: 17, step: 16, heights: 'ground_h' } }, { ...lo.buffers, ground_h: groundGrid(c.cx, c.cz, 17, 16) });
+  { ...hi.buffers, ground_h: gh, ...(warp.length ? { ground_w: warp } : {}), trees: Float32Array.from(c.trees), colliders: Float32Array.from(c.colliders) });
+  // far (city view) scenery, packed small: three quarters of the trees [x cm, z cm from the chunk corner, height dm, crown radius dm, seed * 65535] and every lamp and wall lantern [x dm, z dm]
+  const loTrees = [], loLamps = [];
+  for (let i = 0; i < c.trees.length; i += 6) if (c.trees[i + 4] < LO_TREE_SHARE) loTrees.push(Math.min(25599, Math.round((c.trees[i] - c.cx * CHUNK) * 100)), Math.min(25599, Math.round((c.trees[i + 1] - c.cz * CHUNK) * 100)), Math.round(c.trees[i + 2] * 10), Math.round(c.trees[i + 3] * 10), Math.round(c.trees[i + 4] / LO_TREE_SHARE * 65535));
+  for (let i = 0; i < c.lamps.length; i += 3) loLamps.push(Math.min(2559, Math.round((c.lamps[i] - c.cx * CHUNK) * 10)), Math.min(2559, Math.round((c.lamps[i + 2] - c.cz * CHUNK) * 10)));
+  for (let i = 0; i < c.dressing.length; i += 8) if (c.dressing[i] === 1) loLamps.push(Math.max(0, Math.min(2559, Math.round((c.dressing[i + 1] - c.cx * CHUNK) * 10))), Math.max(0, Math.min(2559, Math.round((c.dressing[i + 3] - c.cz * CHUNK) * 10))));   // wall lanterns too
+  const loBin = packChunk({ v: 1, cx: c.cx, cz: c.cz, meshes: [lo.desc], ...(loTrees.length ? { trees: 'trees' } : {}), ...(loLamps.length ? { lamps: 'lamps' } : {}), ground: { n: 17, step: 16, heights: 'ground_h', ...(loWarp.length ? { warp: 'ground_w' } : {}) } }, { ...lo.buffers, ...(loTrees.length ? { trees: Uint16Array.from(loTrees) } : {}), ...(loLamps.length ? { lamps: Uint16Array.from(loLamps) } : {}), ground_h: groundGrid(c.cx, c.cz, 17, 16, true), ...(loWarp.length ? { ground_w: loWarp } : {}) });
   fs.writeFileSync(`${OUT}/chunks/${c.k}.hi.bin`, hiBin); fs.writeFileSync(`${OUT}/chunks/${c.k}.lo.bin`, loBin);
   manifestChunks.push({ k: c.k, cx: c.cx, cz: c.cz, hi: hiBin.length, lo: loBin.length });
   stats.push({ k: c.k, bld: c.nB, tris: c.hi.tris, loTris: c.lo.tris, hi: hiBin.length, hiGz: gz(hiBin), lo: loBin.length, loGz: gz(loBin), png: c.png.length, trees: c.trees.length / 6, col: c.colliders.length / 4, labels: c.labels.length, lamps: c.lamps.length / 3, walk: c.walk.length });
 }
 { const step = 16, nx = (BBOX.x1 - BBOX.x0) / step + 1, nz = (BBOX.z1 - BBOX.z0) / step + 1, h = new Float32Array(nx * nz);
-  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = Math.round(HG[j * 4 * NX + i * 4] * 100) / 100;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = Math.round(visualH(j * 4 * NX + i * 4) * 100) / 100;
   fs.writeFileSync(`${OUT}/heights.bin`, Buffer.from(h.buffer));
   const spawn = { x: -108, z: -16 }, look = { x: -52, z: 2 };   // far enough back on the Green to take in the whole west front
   const manifest = {
