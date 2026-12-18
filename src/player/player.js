@@ -150,7 +150,7 @@ function stepWalk(dt, inp) {
   if (moved < 50) { mv.walked += moved; st.stepCount = Math.floor(mv.walked / STEP); }
   st.speed += ((dt > 0 ? Math.min(moved, 50) / dt : 0) - st.speed) * Math.min(1, dt * 10);
   if (st.speed < 0.01) st.speed = 0;
-  const g = world.heightAt(st.x, st.z); spring(mv, 'yS', 'ySV', g, 16, dt); mv.yS = clamp(mv.yS, g - 0.12, g + 0.3); st.y = g;
+  const g = world.heightAt(st.x, st.z, st.y); spring(mv, 'yS', 'ySV', g, 16, dt); mv.yS = clamp(mv.yS, g - 0.12, g + 0.3); st.y = g;
   st.surface = world.surfaceAt(st.x, st.z); if (st.surface === 'water') st.surface = 'paving';      // on a bridge or quay edge
 }
 mv.ySV = 0;
@@ -163,6 +163,7 @@ function validate() {
   mv.validate = false; const p = nav.findWalkable(st.x, st.z);
   if (!p) { const s = world.spawn; if (Math.hypot(s.x - st.x, s.z - st.z) > 1) { fade(); setPos(s.x, s.z); mv.validate = true; } return; }
   if (p.moved > 0.01) { if (p.moved > 3 && st.mode === 'walk' && rig.attached) fade(); setPos(p.x, p.z); }
+  else mv.yS = st.y = world.heightAt(st.x, st.z);          // the near chunk has arrived since the walker was put here: on a bridge, stand on its deck
 }
 function relocate() {
   const p = nav.findWalkable(st.x, st.z) || world.spawn;
@@ -277,7 +278,7 @@ function labelButton() { if (button) button.textContent = st.mode === 'city' ? '
 
 // ------------------------------------------------------------------ hooks for automated playtests
 function state() {
-  const g = world.heightAt(st.x, st.z);
+  const g = world.heightAt(st.x, st.z, st.y);
   return { x: st.x, y: st.y, z: st.z, ground: g, heading: st.heading, speed: st.speed, mode: st.mode, zoom: st.zoom, zoomT: st.zoomT, surface: st.surface, stepCount: st.stepCount,
     ready: world.collidersReady(st.x, st.z), inWall: world.colliders.penetrates(st.x, st.z, 0.12), water: world.surfaceAt(st.x, st.z) === 'water' && !nav.onWay(st.x, st.z),
     inArea: nav.inArea(st.x, st.z), cam: cam.position.toArray(), camGround: world.heightAt(cam.position.x, cam.position.z), camTop: world.topAt(cam.position.x, cam.position.z, 0),

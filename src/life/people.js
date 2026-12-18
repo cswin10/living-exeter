@@ -138,7 +138,7 @@ function spawn(i, app, fx, fz, anywhere) {
     if (dist > RADIUS || (!anywhere && dist < 42)) continue;
     const q = people[i] || (people[i] = {}), seed = Math.random(), idle = Math.random() < 0.1 && !l.steps;
     Object.assign(q, { alive: true, orphan: false, l, d, dir: Math.random() < 0.5 ? 1 : -1, seed, phase: Math.random() * 6.28, scale: rnd(0.9, 1.08) * (Math.random() < 0.07 ? 0.7 : 1),
-      speed: idle ? 0 : rnd(1.05, 1.55), idle, amp: idle ? 0 : 1, heading: Math.random() * 6.28, x: T.x, z: T.z, y: 0, grow: anywhere ? 1 : 0 });
+      speed: idle ? 0 : rnd(1.05, 1.55), idle, amp: idle ? 0 : 1, heading: Math.random() * 6.28, x: T.x, z: T.z, y: undefined, grow: anywhere ? 1 : 0 });
     const half = l.w / 2; q.off = l.foot ? rnd(-1, 1) * Math.max(0, half - 0.45) : (Math.random() < 0.5 ? -1 : 1) * (half + rnd(0.5, 1.2));
     if (idle) q.off = l.foot ? (Math.random() < 0.5 ? -1 : 1) * Math.max(0.2, half - 0.5) : q.off;
     const c1 = new THREE.Color(pick(COATS)), c2 = new THREE.Color(pick(LEGS)), c3 = new THREE.Color(pick(SKIN));
@@ -188,7 +188,7 @@ export function update(dt, app) {
     if (w?.collide) { const c = w.collide(x, z, 0.3); x = c.x; z = c.z; }
     // keep a polite gap from the player
     if (pl.mode === 'walk') { const dx = x - pl.x, dz = z - pl.z, dd = Math.hypot(dx, dz); if (dd < 0.7 && dd > 1e-3) { x += dx / dd * (0.7 - dd); z += dz / dd * (0.7 - dd); } }
-    q.x += (x - q.x) * Math.min(1, dt * 6); q.z += (z - q.z) * Math.min(1, dt * 6); q.y = w ? w.heightAt(q.x, q.z) : 0;
+    q.x += (x - q.x) * Math.min(1, dt * 6); q.z += (z - q.z) * Math.min(1, dt * 6); q.y = w ? w.heightAt(q.x, q.z, q.y) : 0;
     const want_h = q.idle ? q.heading : Math.atan2(T.dx * q.dir, -T.dz * q.dir); let dh = want_h - q.heading; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); q.heading += dh * Math.min(1, dt * 5);
     q.grow = Math.min(1, q.grow + dt * 1.5);
     const o = i * 4; aP.array[o] = q.x; aP.array[o + 1] = q.y; aP.array[o + 2] = q.z; aP.array[o + 3] = q.heading;

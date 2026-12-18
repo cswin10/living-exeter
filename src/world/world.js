@@ -37,9 +37,13 @@ export class World {
   get spawn() { return this.manifest?.spawn || { x: 0, z: 0, heading: 0 }; }
 
   // ------------------------------------------------------------------ queries (runtime contract)
-  heightAt(x, z) {
+  /** Walking height. On a bridge that is the deck; pass `yRef` (the walker's present height) to stay on the ground when it is well below a deck (a path under a bridge). */
+  heightAt(x, z, yRef) {
     const c = this.chunks.get(Math.floor(x / CH) + '_' + Math.floor(z / CH)), g = c && (c.hi?.ground || c.lo?.ground);
-    if (g) return bilinear(g.h, g.n, g.n, (x - c.x) / g.step, (z - c.z) / g.step);
+    if (g) { const h = bilinear(g.h, g.n, g.n, (x - c.x) / g.step, (z - c.z) / g.step), dk = c.hi?.decks; if (!dk) return h; const d = deckAt(dk, x, z, 2); if (!(d > h)) return h;
+      if (yRef === undefined || d - h < 1.9 || yRef > d - 1) return d;
+      const m = c.cover?.userData.classes;                                   // well below the deck: under the bridge, if that is dry ground
+      return m && m.c[Math.min(m.h - 1, Math.max(0, Math.floor((z - c.z + 2) / 260 * m.h))) * m.w + Math.min(m.w - 1, Math.max(0, Math.floor((x - c.x + 2) / 260 * m.w)))] === 3 ? d : h; }
     const d = this.coarse; if (d) return bilinear(d.h, d.nx, d.nz, (x - d.x0) / d.step, (z - d.z0) / d.step);
     return 0;
   }
@@ -52,7 +56,9 @@ export class World {
   surfaceClass(x, z) {
     const c = this.chunks.get(Math.floor(x / CH) + '_' + Math.floor(z / CH)), m = c?.cover?.userData.classes; if (!m) return 0;
     const i = Math.min(m.w - 1, Math.max(0, Math.floor((x - c.x + 2) / 260 * m.w))), j = Math.min(m.h - 1, Math.max(0, Math.floor((z - c.z + 2) / 260 * m.h)));
-    return m.c[j * m.w + i];
+    const v = m.c[j * m.w + i];
+    if (v === 3 && c.hi?.decks) { const k = deckAt(c.hi.decks, x, z, 7); if (k > -1) return k; }      // water under a bridge deck: the deck's own surface
+    return v;
   }
   /** Is (x,z) inside the mapped area (a chunk exists there)? */
   inArea(x, z) { return this.chunks.has(Math.floor(x / CH) + '_' + Math.floor(z / CH)); }
@@ -161,7 +167,7 @@ export class World {
     }
     if (level === 'hi') {
       const cols = json.colliders ? get(json.colliders)?.slice() : null, trees = json.trees ? get(json.trees)?.slice() : null;
-      rec.colliders = cols;
+      rec.colliders = cols; rec.decks = json.decks?.length ? Float32Array.from(json.decks) : null;
       rec.data = { k: c.k, cx: c.cx, cz: c.cz, walk: json.walk || [], labels: json.labels || [], lamps: json.lamps || [], dressing: json.dressing || [], trees, landmarks: json.landmarks || [] };
       if (trees?.length) {
         const hAt = (x, z) => bilinear(rec.ground.h, rec.ground.n, rec.ground.n, (x - c.x) / rec.ground.step, (z - c.z) / rec.ground.step);
@@ -290,6 +296,19 @@ function warpGround(geo, w, n, drop) {
   for (let k = 0; k + 3 < w.length; k += 4) { const v = w[k], x = w[k + 1], y = w[k + 2], z = w[k + 3]; pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z;
     const s = skirt.get(v); if (s !== undefined) { const o = (n * n + s) * 3; pos[o] = x; pos[o + 1] = y - drop; pos[o + 2] = z; } }
   geo.attributes.position.needsUpdate = true;
+}
+/** Bridge decks: hi chunk json `decks` = [ax, az, ay, bx, bz, by, halfWidth, road 0/1] x count, straight pieces of deck with round ends.
+ *  Returns the highest deck top over (x,z) (field 2) or its surface class 0 paving / 1 road (field 7); -Infinity / -1 when not on a deck. */
+function deckAt(d, x, z, field) {
+  let best = -Infinity, out = field === 2 ? -Infinity : -1;
+  for (let i = 0; i + 7 < d.length; i += 8) {
+    const ax = d[i], az = d[i + 1], dx = d[i + 3] - ax, dz = d[i + 4] - az, r = d[i + 6];
+    if (x < Math.min(ax, ax + dx) - r || x > Math.max(ax, ax + dx) + r || z < Math.min(az, az + dz) - r || z > Math.max(az, az + dz) + r) continue;
+    const l2 = dx * dx + dz * dz; let t = l2 > 1e-9 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const px = ax + dx * t - x, pz = az + dz * t - z; if (px * px + pz * pz > r * r) continue;
+    const y = d[i + 2] + (d[i + 5] - d[i + 2]) * t; if (y > best) { best = y; out = field === 2 ? y : d[i + 7]; }
+  }
+  return out;
 }
 function chunkDist(c, x, z) { const dx = Math.max(c.x - x, 0, x - c.x - CH), dz = Math.max(c.z - z, 0, z - c.z - CH); return Math.hypot(dx, dz); }
 function bilinear(h, nx, nz, fx, fz) {

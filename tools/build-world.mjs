@@ -49,7 +49,7 @@ const RAW = Float32Array.from(D.h, v => (v === null || Number.isNaN(v)) ? NaN : 
     if (!left) break; }
   if (bad) log(`DTM: filled ${bad} missing samples`);
 }
-const HG = RAW.slice(); // final ground heights (water flattened, bridge decks raised)
+const HG = RAW.slice(); // final ground heights (water flattened; quay edges lifted for walking). Bridges do not change them.
 function sampleGrid(G, x, z) {
   let fx = (x - BBOX.x0) / STEP, fz = (z - BBOX.z0) / STEP; fx = fx < 0 ? 0 : fx > NX - 1 ? NX - 1 : fx; fz = fz < 0 ? 0 : fz > NZ - 1 ? NZ - 1 : fz;
   const i = Math.min(NX - 2, Math.floor(fx)), j = Math.min(NZ - 2, Math.floor(fz)), u = fx - i, v = fz - j, o = j * NX + i;
@@ -177,7 +177,7 @@ const barriers = SRC.ways.filter(w => ['wall', 'city_wall', 'retaining_wall', 'f
 log(`classified: ${ways.length} highway ways, ${buildingPolys.length} buildings, ${waterIdx.items.length} water areas, ${waterLines.length} water lines, ${greenPolys.length} green, ${residentialPolys.length} residential, ${barriers.length} barriers`);
 
 // =====================================================================================================================
-// 3. Ground heights: level water, raise bridge decks
+// 3. Ground heights: level water, quay edges; bridge decks (separate from the ground)
 // =====================================================================================================================
 const WATER_NODE = new Uint8Array(NX * NZ); let WLEVEL = null;
 {
@@ -271,9 +271,13 @@ const QUAY = { OFF: 0.5, rings: [], grid: new Grid(8), warp: new Map(), lifted: 
   }
   log(`quays: ${Math.round(hardLen)} m of hard water edge, ${QUAY.warp.size} ground nodes moved onto the quay line, ${QUAY.lifted.size} lifted for walking`);
 }
-const HG_PRE_BRIDGE = HG.slice();
-{ // bridge decks: connected bridge ways that cross water get a deck interpolated between their abutments
-  const key = (p) => `${Math.round(p[0] * 10)},${Math.round(p[1] * 10)}`;
+// ---- bridges over water. The ground is NOT raised under a bridge (it used to be: a hump with water painted on its sides). A bridge is
+// a separate deck: a ribbon along each bridge way (and, where OpenStreetMap has the deck outline, that polygon), drawn into the chunk
+// meshes further down ("bridge decks") and listed in the hi chunk json `decks` so that walking height = max(ground, deck top).
+// The banks beside the water are pulled down (soft banks, above), so a deck end can hang over lower ground: each free end gets a
+// ramp along the connected ways down to where the ground is.
+const DECK = { LIFT: 0.06, ribbons: [], polys: [], grid: new Grid(16) };
+{ const key = (p) => `${Math.round(p[0] * 10)},${Math.round(p[1] * 10)}`;
   const bw = ways.filter(w => w.bridge && !w.area && !w.stage), ends = new Map();
   for (const w of bw) for (const p of [w.pts[0], w.pts.at(-1)]) { const k = key(p); if (!ends.has(k)) ends.set(k, { p, ways: [], h: 0, fixed: false }); ends.get(k).ways.push(w); }
   const comp = new Map(); let nc = 0;
@@ -285,25 +289,61 @@ const HG_PRE_BRIDGE = HG.slice();
   for (const e of ends.values()) { e.fixed = e.ways.length === 1; e.h = rawMax(e.p[0], e.p[1]); }
   for (let it = 0; it < 300; it++) for (const e of ends.values()) if (!e.fixed) { // relax interior joints
     let s = 0, n = 0; for (const w of e.ways) { const o = ends.get(key(w.pts[0])) === e ? ends.get(key(w.pts.at(-1))) : ends.get(key(w.pts[0])); const l = Math.max(1, lineLength(w.pts)); s += o.h / l; n += 1 / l; } if (n) e.h = s / n; }
-  let raised = 0;
-  for (const w of bw) {
-    if (!overWater[comp.get(w)]) continue;
-    const h0 = ends.get(key(w.pts[0])).h, h1 = ends.get(key(w.pts.at(-1))).h, L = lineLength(w.pts) || 1, R = Math.max(w.hw + 2.5, 4.2); let acc = 0;
-    for (let i = 1; i < w.pts.length; i++) {
-      const a = w.pts[i - 1], b = w.pts[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      const i0 = Math.max(0, Math.floor((Math.min(a[0], b[0]) - R - BBOX.x0) / STEP)), i1 = Math.min(NX - 1, Math.ceil((Math.max(a[0], b[0]) + R - BBOX.x0) / STEP));
-      const j0 = Math.max(0, Math.floor((Math.min(a[1], b[1]) - R - BBOX.z0) / STEP)), j1 = Math.min(NZ - 1, Math.ceil((Math.max(a[1], b[1]) + R - BBOX.z0) / STEP));
-      for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
-        const c = closestOnSeg(BBOX.x0 + ii * STEP, BBOX.z0 + j * STEP, a[0], a[1], b[0], b[1]); if (c.d > R) continue;
-        const deck = h0 + (h1 - h0) * (acc + c.t * l) / L; if (deck > HG[j * NX + ii]) { HG[j * NX + ii] = deck; raised++; }
-      }
-      acc += l;
+  const deckWays = bw.filter(w => overWater[comp.get(w)] && w.pts.some(p => inBBox(p[0], p[1])));
+  for (const w of deckWays) w.deck = true;
+  // every vertex of every way, to find what continues from a bridge end
+  const vAt = new Map(); for (const w of ways) { if (w.area || w.stage || w.deck) continue; w.pts.forEach((p, i) => { const k = key(p); if (!vAt.has(k)) vAt.set(k, []); vAt.get(k).push({ w, i }); }); }
+  const pathsFrom = (p, maxLen = 16) => { const out = [];                 // polylines leaving the node p along connected ways (straight on at junctions; past a dead end, straight ahead)
+    for (const { w, i } of vAt.get(key(p)) || []) for (const dir of [1, -1]) { if ((dir > 0 && i === w.pts.length - 1) || (dir < 0 && i === 0)) continue;
+      const pts = [p], used = new Set([w]); let cw = w, ci = i, cd = dir, len = 0, hx = 0, hz = 0;
+      for (let guard = 0; guard < 60 && len < maxLen; guard++) { const ni = ci + cd;
+        if (ni < 0 || ni >= cw.pts.length) { let best = null;
+          for (const o of vAt.get(key(cw.pts[ci])) || []) { if (used.has(o.w)) continue; for (const d of [1, -1]) { const q = o.w.pts[o.i + d]; if (!q) continue; const l = Math.hypot(q[0] - o.w.pts[o.i][0], q[1] - o.w.pts[o.i][1]) || 1, dot = ((q[0] - o.w.pts[o.i][0]) * hx + (q[1] - o.w.pts[o.i][1]) * hz) / l; if (dot > 0.3 && (!best || dot > best.dot)) best = { dot, o, d }; } }
+          if (!best) break; cw = best.o.w; ci = best.o.i; cd = best.d; used.add(cw); continue; }
+        const q = cw.pts[ni], a = pts.at(-1), l = Math.hypot(q[0] - a[0], q[1] - a[1]); ci = ni; if (l < 0.05) continue;
+        hx = (q[0] - a[0]) / l; hz = (q[1] - a[1]) / l; len += l; pts.push(q); }
+      if (pts.length < 2) continue;
+      if (len < maxLen) pts.push([pts.at(-1)[0] + hx * (maxLen - len), pts.at(-1)[1] + hz * (maxLen - len)]);
+      out.push({ pts, ways: used }); }
+    return out; };
+  const cutLine = (pts, d) => { const out = [pts[0]]; let acc = 0; for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (acc + l >= d - 1e-6) { const t = l > 0 ? (d - acc) / l : 0; out.push([pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t]); return out; } out.push(pts[i]); acc += l; } return out; };
+  /** ramp from a deck end at height h along a path: [length, height at its foot]; length 0 = the ground is already there */
+  const rampOf = (path, h) => { const Lp = Math.min(14, lineLength(path)); let q = null;
+    for (let d = 0; d <= Lp + 1e-6; d += 0.5) { q = pointAlong(path, d); const g = hAt(q.x, q.z); if (h - g <= Math.max(0.12, 0.2 * d)) return [d, Math.min(h, g)]; }
+    return [Lp, Math.min(h, hAt(q.x, q.z))]; };
+  const withY = (pts, y0, y1) => { const L = lineLength(pts) || 1; let acc = 0; return pts.map((p, i) => { if (i) acc += Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]); return [p[0], p[1], y0 + (y1 - y0) * acc / L]; }); };
+  let nRamps = 0;
+  for (const w of deckWays) {
+    const L = lineLength(w.pts), eA = ends.get(key(w.pts[0])), eB = ends.get(key(w.pts.at(-1)));
+    let pts = withY(w.pts, eA.h + DECK.LIFT, eB.h + DECK.LIFT); const along = new Set([w]), extra = [];
+    for (const [e, atEnd] of [[eA, false], [eB, true]]) { if (e.ways.length !== 1) continue;      // a joint between two bridge ways needs no ramp
+      const p = atEnd ? w.pts.at(-1) : w.pts[0], q = atEnd ? w.pts.at(-2) : w.pts[1], ol = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1, ox = (p[0] - q[0]) / ol, oz = (p[1] - q[1]) / ol;
+      let paths = pathsFrom(p); if (!paths.length) paths = [{ pts: [p, [p[0] + ox * 14, p[1] + oz * 14]], ways: new Set() }];
+      for (const c of paths) { const d = Math.hypot(c.pts[1][0] - p[0], c.pts[1][1] - p[1]) || 1; c.dot = ((c.pts[1][0] - p[0]) * ox + (c.pts[1][1] - p[1]) * oz) / d; [c.len, c.foot] = rampOf(c.pts, e.h); }
+      paths.sort((a, b) => b.dot - a.dot);
+      paths = paths.filter((c, k) => !paths.slice(0, k).some(o => { const u = c.pts[1], v = o.pts[1], lu = Math.hypot(u[0] - p[0], u[1] - p[1]) || 1, lv = Math.hypot(v[0] - p[0], v[1] - p[1]) || 1; return ((u[0] - p[0]) * (v[0] - p[0]) + (u[1] - p[1]) * (v[1] - p[1])) / (lu * lv) > 0.94; }));   // two ways leaving the same way: one ramp
+      paths.forEach((c, k) => { if (c.len < 0.5) return; nRamps++;
+        const r = withY(cutLine(c.pts, c.len), e.h + DECK.LIFT, c.foot + DECK.LIFT);
+        if (k === 0 && c.dot > 0.5) { for (const o of c.ways) along.add(o); pts = atEnd ? [...pts, ...r.slice(1)] : [...r.slice(1).reverse(), ...pts]; }   // straight on: part of the main ribbon
+        else extra.push({ pts: r, ways: c.ways }); });
     }
+    const D = w.hw + (w.veh ? 0.45 : 0.3);
+    pts = pts.filter((q, i) => !i || Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) > 0.05);
+    const main = { w, veh: w.veh, hw: w.hw, D, pts, along, main: true }; DECK.ribbons.push(main);
+    for (const x of extra) { const a = x.pts[0], b = x.pts[1], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, back = Math.min(D, 1.5);     // a side ramp starts inside the deck it leaves, a hair lower
+      DECK.ribbons.push({ w, veh: w.veh, hw: w.hw, D, pts: [[a[0] - (b[0] - a[0]) / l * back, a[1] - (b[1] - a[1]) / l * back, a[2] - 0.01], ...x.pts.map(p => [p[0], p[1], p[2] - 0.01])], along: new Set([w, ...x.ways]), main: false, of: main }); }
   }
-  log(`bridges: ${bw.length} bridge ways, ${overWater.filter(Boolean).length} groups over water, ${raised} height nodes raised`);
+  for (const r of DECK.ribbons) for (let i = 1; i < r.pts.length; i++) { const a = r.pts[i - 1], b = r.pts[i];
+    DECK.grid.insertBBox(Math.min(a[0], b[0]) - r.D, Math.min(a[1], b[1]) - r.D, Math.max(a[0], b[0]) + r.D, Math.max(a[1], b[1]) + r.D, { r, a, b }); }
+  // mapped deck outlines (man_made=bridge areas) that carry one of these ways: the slab is the polygon, the ways are its carriageway / paths
+  for (const p of bridgeIdx.items) { const on = DECK.ribbons.filter(r => r.main && (() => { const m = pointAlong(r.w.pts, lineLength(r.w.pts) / 2); return pointInPoly(m.x, m.z, p); })());
+    if (!on.length) continue; p.deck = true; for (const r of on) { r.poly = p; for (const x of DECK.ribbons) if (x.of === r) x.poly = p; } DECK.polys.push({ p, on }); }
+  if (process.env.LX_BRIDGE_DUMP) for (const r of DECK.ribbons) console.log('RIB', r.w.id, r.w.kind, r.w.name, r.main ? 'main' : 'side', 'D', r.D, r.pts.map(p => p.map(v => v.toFixed(1)).join(',')).join(' | '));
+  log(`bridges: ${bw.length} bridge ways, ${deckWays.length} with a deck over water (${DECK.polys.length} mapped deck outlines), ${nRamps} end ramps`);
 }
-for (const o of [...QUAY.warp.keys()]) if (HG[o] !== HG_PRE_BRIDGE[o]) { QUAY.warp.delete(o); QUAY.lifted.delete(o); } // under a bridge deck: leave alone
-const BRIDGED = new Uint8Array(NX * NZ); for (let o = 0; o < NX * NZ; o++) if (HG[o] !== HG_PRE_BRIDGE[o]) BRIDGED[o] = 1;
+/** top of a bridge deck at (x,z), or -Infinity */
+function deckTopAt(x, z) { let y = -Infinity; for (const s of DECK.grid.at(x, z)) { const c = closestOnSeg(x, z, s.a[0], s.a[1], s.b[0], s.b[1]); if (c.d <= s.r.D) y = Math.max(y, s.a[2] + (s.b[2] - s.a[2]) * c.t); } return y; }
+const hWalk = (x, z) => Math.max(hAt(x, z), deckTopAt(x, z));
 
 // =====================================================================================================================
 // 4. Landmarks hook
@@ -721,7 +761,7 @@ function meshBlock(b, M) { // LO: simplified footprint, flat top at mid-roof hei
 // 7. Chunk containers
 // =====================================================================================================================
 const chunks = new Map();
-for (let cz = CZ0; cz <= CZ1; cz++) for (let cx = CX0; cx <= CX1; cx++) chunks.set(`${cx}_${cz}`, { k: `${cx}_${cz}`, cx, cz, hi: new MeshBuilder(), lo: new MeshBuilder(), nB: 0, trees: [], colliders: [], walk: [], labels: [], lamps: [], dressing: [], landmarks: [] });
+for (let cz = CZ0; cz <= CZ1; cz++) for (let cx = CX0; cx <= CX1; cx++) chunks.set(`${cx}_${cz}`, { k: `${cx}_${cz}`, cx, cz, hi: new MeshBuilder(), lo: new MeshBuilder(), nB: 0, trees: [], colliders: [], walk: [], labels: [], lamps: [], dressing: [], decks: [], landmarks: [] });
 const chunkAt = (x, z) => chunks.get(chunkKey(x, z));
 for (const b of buildings) { const c = chunks.get(b.key); meshBuilding(b, c.hi); meshBlock(b, c.lo); c.nB++; }
 log(`meshes: ${[...chunks.values()].reduce((s, c) => s + c.hi.tris, 0)} hi triangles, ${[...chunks.values()].reduce((s, c) => s + c.lo.tris, 0)} lo triangles`);
@@ -791,9 +831,9 @@ for (const w of barriers.sort((a, b) => a.id - b.id)) {
 for (const p of waterIdx.items) for (const r of [p.outer, ...p.inners]) for (let i = 0; i < r.length; i++) { const a = r[i], c = r[(i + 1) % r.length];
   // an edge shared by two water polygons is not a shore (rivers are mapped in sections)
   const l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1, ox = (c[1] - a[1]) / l * 0.4, oz = -(c[0] - a[0]) / l * 0.4;
-  addCollider(a[0], a[1], c[0], c[1], 'water', (x, z) => inClearance(x, z) || onBridgeDeck(x, z) || (inWater(x + ox, z + oz) && inWater(x - ox, z - oz))); }
-for (const w of ways) { // parapets: both sides of every stretch of way that runs over water
-  if (w.area) continue; const off = Math.max(w.hw, w.clear) + 0.1;
+  addCollider(a[0], a[1], c[0], c[1], 'water', (x, z) => inClearance(x, z) || bridgeIdx.all(x, z).some(p => !p.deck) || (inWater(x + ox, z + oz) && inWater(x - ox, z - oz))); }
+for (const w of ways) { // parapets: both sides of every stretch of way that runs over water (bridges with a deck get theirs with the deck, below)
+  if (w.area || w.deck) continue; const off = Math.max(w.hw, w.clear) + 0.1;
   for (let i = 1; i < w.pts.length; i++) { const a = w.pts[i - 1], b = w.pts[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l < 0.05) continue; const nx = -(b[1] - a[1]) / l, nz = (b[0] - a[0]) / l;
     for (const s of [1, -1]) addCollider(a[0] + nx * off * s, a[1] + nz * off * s, b[0] + nx * off * s, b[1] + nz * off * s, 'parapet',
       (x, z) => !inWater(x - nx * off * s, z - nz * off * s) || inClearance(x, z, w) || nearOtherBridge(x, z, w)); } }
@@ -845,6 +885,98 @@ log(`colliders: ${JSON.stringify(colliderStats)} — barrier strips: ${nBarrierT
   log(`quay walls: ${Math.round(wallLen)} m, ${nBoll} bollards, ${nT} triangles`);
 }
 
+// ---- bridge decks (see section 3). Per ribbon: a slab (top, underside, two faces), walls under its sides where it stands over land,
+// thin iron railings (paths) or a low stone parapet (roads) wherever there is a drop beside it, and a collider under each of those.
+// A mapped deck outline is one slab with a parapet round its water edges; the ways on it only add their surface. Far version: slabs only.
+{ const stone = P('quay_stone'), iron = P('iron'), topFoot = P('stone'), topRoad = P('concrete'), beam = P('stone_dark'), DOWN = [0, -1, 0], SEED = 41;
+  let nHi = 0, nLo = 0, nUnder = 0; const col0 = colliderStats.parapet;
+  const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const distToLine = (x, z, pts) => { let d = Infinity; for (let i = 1; i < pts.length; i++) d = Math.min(d, distPointSeg(x, z, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1])); return d; };
+  /** a box beam between two points: half-width hw across (nx,nz), from y0.. to y0+h; top and both faces (the underside is never seen) */
+  const beamQ = (M, a, b, ya, yb, nx, nz, hw, h, pal, kind = 0, sh = 200, u0 = 0) => { const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (const s of [1, -1]) { const ox = nx * hw * s, oz = nz * hw * s, uv = kind === 6 ? [[u0, 0], [u0 + len, 0], [u0 + len, h], [u0, h]] : null;
+      M.quad([a[0] + ox, ya, a[1] + oz], [b[0] + ox, yb, b[1] + oz], [b[0] + ox, yb + h, b[1] + oz], [a[0] + ox, ya + h, a[1] + oz], [nx * s, 0, nz * s], pal, kind, SEED, [sh - 26, sh - 26, sh, sh], uv); }
+    M.quad([a[0] + nx * hw, ya + h, a[1] + nz * hw], [b[0] + nx * hw, yb + h, b[1] + nz * hw], [b[0] - nx * hw, yb + h, b[1] - nz * hw], [a[0] - nx * hw, ya + h, a[1] - nz * hw], UP, pal, 0, SEED, sh + 14); };
+  const post = (M, x, z, y, h, w, tx, tz, pal) => { const nx = -tz, nz = tx, c = [[x - tx * w - nx * w, z - tz * w - nz * w], [x + tx * w - nx * w, z + tz * w - nz * w], [x + tx * w + nx * w, z + tz * w + nz * w], [x - tx * w + nx * w, z - tz * w + nz * w]], nrm = [[-nx, 0, -nz], [tx, 0, tz], [nx, 0, nz], [-tx, 0, -tz]];
+    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; M.quad([c[i][0], y, c[i][1]], [c[j][0], y, c[j][1]], [c[j][0], y + h, c[j][1]], [c[i][0], y + h, c[i][1]], nrm[i], pal, 0, 7, [170, 170, 200, 200]); } };
+  /** railing or parapet along a-b (already on its line), deck tops ya, yb; (nx,nz) points away from the deck */
+  const guard = (M, veh, a, b, ya, yb, nx, nz) => { const len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 0.05) return; const tx = (b[0] - a[0]) / len, tz = (b[1] - a[1]) / len;
+    if (veh) { beamQ(M, a, b, ya, yb, nx, nz, 0.17, 0.9, stone, 6, 200); beamQ(M, a, b, ya + 0.9, yb + 0.9, nx, nz, 0.21, 0.09, stone, 0, 206);                                // wall and coping
+      for (const [p, y, s] of [[a, ya, -1], [b, yb, 1]]) M.quad([p[0] + nx * 0.17, y, p[1] + nz * 0.17], [p[0] - nx * 0.17, y, p[1] - nz * 0.17], [p[0] - nx * 0.17, y + 0.99, p[1] - nz * 0.17], [p[0] + nx * 0.17, y + 0.99, p[1] + nz * 0.17], [tx * s, 0, tz * s], stone, 0, SEED, 188);
+      return; }
+    beamQ(M, a, b, ya + 1.04, yb + 1.04, nx, nz, 0.035, 0.06, iron, 0, 196); beamQ(M, a, b, ya + 0.52, yb + 0.52, nx, nz, 0.02, 0.04, iron, 0, 196);                               // hand rail, mid rail
+    const n = Math.max(1, Math.ceil(len / 2.4)); for (let i = 0; i <= n; i++) { const q = lerp2(a, b, i / n); post(M, q[0], q[1], ya + (yb - ya) * i / n - 0.02, 1.07, 0.035, tx, tz, iron); } };
+  const fam = (r) => r.of || r;
+  for (const r of DECK.ribbons) { const P3 = r.pts, n = P3.length, T = r.veh ? 0.8 : 0.35, touched = new Set(), pal = r.veh ? topRoad : topFoot, face = r.veh ? stone : beam, others = DECK.ribbons.filter(o => o !== r && fam(o) === fam(r));
+    const nrm = []; for (let i = 0; i + 1 < n; i++) { const l = Math.hypot(P3[i + 1][0] - P3[i][0], P3[i + 1][1] - P3[i][1]) || 1; nrm.push([-(P3[i + 1][1] - P3[i][1]) / l, (P3[i + 1][0] - P3[i][0]) / l]); }
+    const mit = P3.map((_, i) => { const u = nrm[Math.max(0, i - 1)], v = nrm[Math.min(n - 2, i)], d = 1 + u[0] * v[0] + u[1] * v[1]; return d < 0.5 ? v : [(u[0] + v[0]) / d, (u[1] + v[1]) / d]; });
+    const O = (i, d) => [P3[i][0] + mit[i][0] * d, P3[i][1] + mit[i][1] * d];
+    // no collider where another way joins or passes (its guaranteed-walkable ribbon); neither collider nor railing beside a neighbouring deck or a ramp of this bridge
+    const wayOpen = (x, z) => { for (const s of wayGrid.at(x, z)) if (!r.along.has(s.w) && !s.w.deck && s.w.clear > 0 && distPointSeg(x, z, s.ax, s.az, s.bx, s.bz) < s.w.clear) return true; return false; };
+    const deckOpen = (x, z) => { for (const s of wayGrid.at(x, z)) if (!r.along.has(s.w) && s.w.deck && distPointSeg(x, z, s.ax, s.az, s.bx, s.bz) < s.w.hw + 1.5) return true;
+      for (const o of others) if (distToLine(x, z, o.pts) < o.D + 0.15) return true; return false; };
+    for (let i = 0; i + 1 < n; i++) { const a = P3[i], b = P3[i + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 0.05) continue;
+      const c = chunkAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); if (!c) continue; const M = c.hi, t0 = M.tris, l0 = c.lo.tris; touched.add(M); touched.add(c.lo);
+      const bare = !!r.poly && pointInPoly((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, r.poly);          // on a mapped deck outline: the outline is the slab
+      const La = O(i, r.D), Lb = O(i + 1, r.D), Ra = O(i, -r.D), Rb = O(i + 1, -r.D), V = (p, y) => [p[0], y, p[1]];
+      M.quad(V(La, a[2]), V(Lb, b[2]), V(Rb, b[2]), V(Ra, a[2]), UP, pal, 0, SEED, 206);
+      if (!bare) {
+        M.quad(V(La, a[2] - T), V(Lb, b[2] - T), V(Rb, b[2] - T), V(Ra, a[2] - T), DOWN, face, 0, SEED, 130);
+        c.lo.quad(V(La, a[2]), V(Lb, b[2]), V(Rb, b[2]), V(Ra, a[2]), UP, pal, 0, SEED, 206);
+        for (const [A, B, s] of [[La, Lb, 1], [Ra, Rb, -1]]) { const w = [nrm[i][0] * s, 0, nrm[i][1] * s];
+          M.quad(V(A, a[2] - T), V(B, b[2] - T), V(B, b[2]), V(A, a[2]), w, face, 0, SEED, [172, 172, 196, 196]);
+          c.lo.quad(V(A, a[2] - T), V(B, b[2] - T), V(B, b[2]), V(A, a[2]), w, face, 0, SEED, [172, 172, 196, 196]); }
+        for (const [e, A, B, y, s] of [[i === 0, La, Ra, a[2], -1], [i === n - 2, Lb, Rb, b[2], 1]]) if (e) M.quad(V(A, y - T), V(B, y - T), V(B, y), V(A, y), [nrm[i][1] * s, 0, -nrm[i][0] * s], face, 0, SEED, 180);
+      }
+      const k = Math.max(1, Math.ceil(len / 1.5));
+      for (const s of [1, -1]) { let run = -1, grun = -1; const nx = nrm[i][0] * s, nz = nrm[i][1] * s, E0 = O(i, s * (r.D - 0.03)), E1 = O(i + 1, s * (r.D - 0.03)), S0 = O(i, s * (r.D + 0.3)), S1 = O(i + 1, s * (r.D + 0.3)),
+          C0 = O(i, s * (r.hw + 0.1)), C1 = O(i + 1, s * (r.hw + 0.1)), G0 = O(i, s * (r.veh ? r.hw + 0.28 : r.hw + 0.2)), G1 = O(i + 1, s * (r.veh ? r.hw + 0.28 : r.hw + 0.2));
+        for (let j = 0; j <= k; j++) { let solid = false, rail = false;
+          if (j < k) { const ta = j / k, tb = (j + 1) / k, tm = (ta + tb) / 2, S = lerp2(S0, S1, tm), y = a[2] + (b[2] - a[2]) * tm, wet = inWater(S[0], S[1]), g = hAt(S[0], S[1]), cm = lerp2(C0, C1, tm);
+            if (!bare && !wet && y - T - g > 0.05) { const A = lerp2(E0, E1, ta), B = lerp2(E0, E1, tb), sa = lerp2(S0, S1, ta), sb = lerp2(S0, S1, tb), bot = Math.min(g, hAt(sa[0], sa[1]), hAt(sb[0], sb[1])) - 0.4, ya = a[2] + (b[2] - a[2]) * ta - T, yb = a[2] + (b[2] - a[2]) * tb - T;
+              M.quad(V(A, bot), V(B, bot), V(B, yb), V(A, ya), [nx, 0, nz], stone, 6, SEED, [150, 150, 192, 192], [[ta * len, 0], [tb * len, 0], [tb * len, yb - bot], [ta * len, ya - bot]]); }
+            const drop = (wet || y - g > 0.45) && !deckOpen(cm[0], cm[1]), under = drop && !wet && y - g > 1.5 && wayOpen(cm[0], cm[1]);   // a path passes below: railing, but no collider (2D colliders would close the path)
+            rail = drop && (under || !wayOpen(cm[0], cm[1])); solid = rail && !under && inBBox(cm[0], cm[1]); if (under) nUnder++; }
+          if (solid && run < 0) run = j;
+          if (!solid && run >= 0) { const p = lerp2(C0, C1, run / k), q = lerp2(C0, C1, j / k); run = -1; emitRun(p[0], p[1], q[0], q[1], 'parapet'); }
+          if (rail && grun < 0) grun = j;
+          if (!rail && grun >= 0) { const ta = grun / k, tb = j / k; grun = -1;
+            if (!bare && (tb - ta) * len >= 0.9) guard(M, r.veh, lerp2(G0, G1, ta), lerp2(G0, G1, tb), a[2] + (b[2] - a[2]) * ta, a[2] + (b[2] - a[2]) * tb, nx, nz); } } }
+      nHi += M.tris - t0; nLo += c.lo.tris - l0;
+      // walking: this piece of deck, filed under every chunk it touches
+      for (let cx = Math.floor((Math.min(a[0], b[0]) - r.D) / CHUNK); cx <= Math.floor((Math.max(a[0], b[0]) + r.D) / CHUNK); cx++) for (let cz = Math.floor((Math.min(a[1], b[1]) - r.D) / CHUNK); cz <= Math.floor((Math.max(a[1], b[1]) + r.D) / CHUNK); cz++)
+        chunks.get(`${cx}_${cz}`)?.decks.push(r2(a[0]), r2(a[1]), r2(a[2]), r2(b[0]), r2(b[1]), r2(b[2]), r2(r.D), r.veh ? 1 : 0);
+    }
+    for (const M of touched) M.endObject();
+  }
+  for (const { p, on } of DECK.polys) { const T = 0.9, touched = new Set();
+    const yAt = (x, z) => { let best = null; for (const r of DECK.ribbons) { if (fam(r).poly !== p) continue; for (let i = 1; i < r.pts.length; i++) { const c = closestOnSeg(x, z, r.pts[i - 1][0], r.pts[i - 1][1], r.pts[i][0], r.pts[i][1]); if (!best || c.d < best.d) { best = c; best.y = r.pts[i - 1][2] + (r.pts[i][2] - r.pts[i - 1][2]) * c.t; } } } return best.y - 0.03; };
+    const m = interiorPoint(p), c = chunkAt(m[0], m[1]) || chunkAt(on[0].w.pts[0][0], on[0].w.pts[0][1]); if (!c) continue; const M = c.hi, t0 = M.tris, l0 = c.lo.tris; touched.add(M); touched.add(c.lo);
+    for (const t of triangulate(p.outer, p.inners)) { const v = t.map(q => [q[0], yAt(q[0], q[1]), q[1]]);
+      M.tri(v[0], v[1], v[2], UP, topFoot, 0, SEED, 204); c.lo.tri(v[0], v[1], v[2], UP, topFoot, 0, SEED, 204); M.tri(...v.map(q => [q[0], q[1] - T, q[2]]), DOWN, stone, 0, SEED, 130); }
+    for (const ring of [p.outer, ...p.inners]) { const sign = Math.sign(ringArea(ring)) || 1;
+      for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 0.05) continue;
+        let nx = (b[1] - a[1]) / len * sign, nz = -(b[0] - a[0]) / len * sign; if (ring !== p.outer) { nx = -nx; nz = -nz; }
+        if (pointInPoly((a[0] + b[0]) / 2 + nx * 0.2, (a[1] + b[1]) / 2 + nz * 0.2, p)) { nx = -nx; nz = -nz; }                                 // (nx,nz) points out of the deck
+        const ya = yAt(a[0], a[1]), yb = yAt(b[0], b[1]), V = (q, y) => [q[0], y, q[1]];
+        M.quad(V(a, ya - T), V(b, yb - T), V(b, yb), V(a, ya), [nx, 0, nz], stone, 6, SEED, [168, 168, 196, 196], [[0, 0], [len, 0], [len, T], [0, T]]);
+        c.lo.quad(V(a, ya - T), V(b, yb - T), V(b, yb), V(a, ya), [nx, 0, nz], stone, 0, SEED, [168, 168, 196, 196]);
+        const k = Math.max(1, Math.ceil(len / 2)); let run = -1;
+        for (let j = 0; j <= k; j++) { let drop = false;
+          if (j < k) { const ta = j / k, tb = (j + 1) / k, tm = (ta + tb) / 2, q = lerp2(a, b, tm), S = [q[0] + nx * 0.35, q[1] + nz * 0.35], y = ya + (yb - ya) * tm, wet = inWater(S[0], S[1]), g = hAt(S[0], S[1]);
+            if (!wet && y - T - g > 0.05) { const A = lerp2(a, b, ta), B = lerp2(a, b, tb), bot = Math.min(g, hAt(A[0] + nx * 0.35, A[1] + nz * 0.35), hAt(B[0] + nx * 0.35, B[1] + nz * 0.35)) - 0.4, y0 = ya + (yb - ya) * ta - T, y1 = ya + (yb - ya) * tb - T;
+              M.quad([A[0] - nx * 0.03, bot, A[1] - nz * 0.03], [B[0] - nx * 0.03, bot, B[1] - nz * 0.03], [B[0] - nx * 0.03, y1, B[1] - nz * 0.03], [A[0] - nx * 0.03, y0, A[1] - nz * 0.03], [nx, 0, nz], stone, 6, SEED, [150, 150, 192, 192], [[ta * len, 0], [tb * len, 0], [tb * len, y1 - bot], [ta * len, y0 - bot]]); }
+            drop = wet || y - g > 0.45;
+            if (drop) for (const r of DECK.ribbons) { if (fam(r).poly !== p) continue; for (let i2 = 1; i2 < r.pts.length; i2++) { const u = r.pts[i2 - 1], v = r.pts[i2], l = Math.hypot(v[0] - u[0], v[1] - u[1]) || 1;      // no parapet across a way that runs off the end of the deck
+              if (distPointSeg(q[0], q[1], u[0], u[1], v[0], v[1]) < r.D + 0.3 && Math.abs(((v[0] - u[0]) * (b[0] - a[0]) + (v[1] - u[1]) * (b[1] - a[1])) / (l * len)) < 0.7) drop = false; } } }
+          if (drop && run < 0) run = j;
+          if (!drop && run >= 0) { const ta = run / k, tb = j / k, A = lerp2(a, b, ta), B = lerp2(a, b, tb); run = -1;
+            guard(M, true, [A[0] - nx * 0.17, A[1] - nz * 0.17], [B[0] - nx * 0.17, B[1] - nz * 0.17], ya + (yb - ya) * ta, ya + (yb - ya) * tb, nx, nz); } } } }
+    nHi += M.tris - t0; nLo += c.lo.tris - l0; for (const B of touched) B.endObject();
+  }
+  log(`bridge decks: ${DECK.ribbons.length} ribbons, ${DECK.polys.length} outlines, ${nHi} triangles (far ${nLo}), ${colliderStats.parapet - col0} side colliders${nUnder ? `, ${nUnder} side pieces left open over a path that passes below` : ''}`);
+}
+
 // =====================================================================================================================
 // 9. Trees, lamps, walk lines
 // =====================================================================================================================
@@ -866,7 +998,7 @@ const osmLamps = SRC.nodes.filter(n => n.tags.highway === 'street_lamp');
 const LAMPS_SYNTHETIC = osmLamps.length < 200; let nLamps = 0;
 { const lampGrid = new Grid(16);
   const near = (x, z, d) => lampGrid.query(x - d, z - d, x + d, z + d).some(p => Math.hypot(p[0] - x, p[1] - z) < d);
-  const add = (x, z) => { if (!inBBox(x, z)) return; lampGrid.insertBBox(x, z, x, z, [x, z]); chunkAt(x, z).lamps.push(r2(x), r2(hAt(x, z)), r2(z)); nLamps++; };
+  const add = (x, z) => { if (!inBBox(x, z)) return; lampGrid.insertBBox(x, z, x, z, [x, z]); chunkAt(x, z).lamps.push(r2(x), r2(hWalk(x, z)), r2(z)); nLamps++; };
   for (const n of osmLamps) if (!near(n.x, n.z, 2)) add(n.x, n.z);
   if (LAMPS_SYNTHETIC) for (const w of ways) {
     if (STREETS[w.name]?.some(s => s.lanterns)) continue;            // wall lanterns instead of posts (street dressing below)
@@ -1005,12 +1137,13 @@ function rasterGround(x0, z0, W, H, s) { // -> {R,G,B} masks covering [x0, x0+W*
   for (const p of greenPolys) if (hit(p.bbox)) G.fillRings([p.outer, ...p.inners], 1);
   for (const p of waterIdx.items) if (hit(p.bbox)) { const rings = [p.outer, ...p.inners]; B.fillRings(rings, 1); }
   for (const l of waterLines) if (hit(l.bbox, l.hw)) B.line(l.pts, l.hw, 1);
-  for (const w of lw) if (w.bridge && !w.area) B.line(w.pts, w.hw + 0.75, 0); // bridges: deck over the water
-  for (const p of bridgeIdx.items) if (hit(p.bbox)) B.fillRings([p.outer, ...p.inners], 0);
+  // bridges with a deck of their own (section 3) leave the water as it is: it runs on under the deck. Others (dry decks, landing stages) are paving
+  for (const w of lw) if (w.bridge && !w.area && !w.deck) B.line(w.pts, w.hw + 0.75, 0);
+  for (const p of bridgeIdx.items) if (hit(p.bbox) && !p.deck) B.fillRings([p.outer, ...p.inners], 0);
   for (const p of pavingPolys) if (hit(p.bbox)) G.fillRings([p.outer, ...p.inners], 0); // plazas
   for (const w of lw) if (!w.veh && !w.area) G.line(w.pts, w.hw, 0); // footpaths and pedestrian streets are paving
-  for (const w of lw) if (w.veh && !w.area) { R.line(w.pts, w.hw, 1); G.line(w.pts, w.hw, 0); B.line(w.pts, w.hw, 0); }
-  for (let i = 0; i < W * H; i++) if (B.d[i]) G.d[i] = 0;
+  for (const w of lw) if (w.veh && !w.area) { R.line(w.pts, w.hw, 1); G.line(w.pts, w.hw, 0); if (!w.deck) B.line(w.pts, w.hw, 0); }
+  for (let i = 0; i < W * H; i++) if (B.d[i]) G.d[i] = R.d[i] = 0;                // (a carriageway is only left over water under a deck)
   for (const { w, st } of settWays) if (hit(w.bbox, st.half)) { S ||= new Mask(W, H, x0, z0, s); T ||= new Mask(W, H, x0, z0, s);
     S.line(w.pts, st.half, 1); if (st.strip > 0) T.line(w.pts, st.strip / 2, 1);
     for (const l of clipLine(w.pts, x0, z0, x1, z1)) for (let i = 1; i < l.length; i++) { let dx = l[i][0] - l[i - 1][0], dz = l[i][1] - l[i - 1][1]; if (dx < 0) { dx = -dx; dz = -dz; } sx += dx; sz += dz; } }
@@ -1044,8 +1177,8 @@ function groundGrid(cx, cz, n, step, visual = false) { const out = new Float32Ar
 function groundWarp(cx, cz, n, step) { const out = [], i0 = (cx * CHUNK - BBOX.x0) / STEP, j0 = (cz * CHUNK - BBOX.z0) / STEP, k = step / STEP;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const gi = i0 + i * k, gj = j0 + j * k, o = gj * NX + gi;
     if (k === 1) { const w = QUAY.warp.get(o); if (w) out.push(j * n + i, r2(w.x), r2(w.y ?? hAt(w.ex, w.ez)), r2(w.z)); continue; }
-    if (BRIDGED[o]) continue; const wet = WATER_NODE[o]; let other = false;
-    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const q = Math.min(NZ - 1, Math.max(0, gj + b * k)) * NX + Math.min(NX - 1, Math.max(0, gi + a * k)); if (!BRIDGED[q] && WATER_NODE[q] !== wet) other = true; }
+    const wet = WATER_NODE[o]; let other = false;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const q = Math.min(NZ - 1, Math.max(0, gj + b * k)) * NX + Math.min(NX - 1, Math.max(0, gi + a * k)); if (WATER_NODE[q] !== wet) other = true; }
     if (!other) continue;
     const c = QUAY.nearest(BBOX.x0 + gi * STEP, BBOX.z0 + gj * STEP, step * 1.45); if (!c) continue;
     const [x, z] = QUAY.onLine(c); out.push(j * n + i, r2(x), r2(wet ? WLEVEL[o] : hAt(c.x - c.s.nx * 0.2, c.z - c.s.nz * 0.2)), r2(z)); }
@@ -1058,7 +1191,7 @@ for (const c of chunks.values()) {
   const hi = c.hi.finish('buildings', origin), lo = c.lo.finish('blocks', origin);
   const warp = groundWarp(c.cx, c.cz, 65, 4), loWarp = groundWarp(c.cx, c.cz, 17, 16);
   const hiBin = packChunk({ v: 1, cx: c.cx, cz: c.cz, meshes: [hi.desc], ground: { n: 65, step: 4, heights: 'ground_h', ...(warp.length ? { warp: 'ground_w' } : {}), ...(c.setts !== null ? { setts: c.setts } : {}) }, trees: 'trees', colliders: 'colliders',
-    walk: c.walk, labels: c.labels, lamps: c.lamps, dressing: c.dressing, landmarks: c.landmarks },
+    walk: c.walk, labels: c.labels, lamps: c.lamps, dressing: c.dressing, ...(c.decks.length ? { decks: c.decks } : {}), landmarks: c.landmarks },
   { ...hi.buffers, ground_h: gh, ...(warp.length ? { ground_w: warp } : {}), trees: Float32Array.from(c.trees), colliders: Float32Array.from(c.colliders) });
   // far (city view) scenery, packed small: three quarters of the trees [x cm, z cm from the chunk corner, height dm, crown radius dm, seed * 65535] and every lamp and wall lantern [x dm, z dm]
   const loTrees = [], loLamps = [];

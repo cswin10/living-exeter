@@ -69,3 +69,13 @@ Choices made without the owner present. Newest at the bottom. Each: what, why, h
     this is the right *mix* for each street, not a survey. In particular the timber-framed fronts on the High Street are
     not at their true addresses. No text, names or logos are added. Done for Gandy Street, High Street (west and
     post-war east, split at the Bedford Street junction, an approximation), Cathedral Yard and Cathedral Close.
+28. **Six more streets get plain presets from general knowledge, not photo fact sheets:** South Street (post-war brick
+    ranges, it was largely rebuilt after the 1942 bombing), Fore Street (narrow mixed brick and painted shop fronts),
+    Palace Gate (Georgian houses), and Southernhay, Southernhay West and East (Georgian red-brick terraces). Only the
+    broad, well-known character of each street is used, with no dressing and nothing specific to one building. They
+    are marked in the table as lower confidence than the photo-based ones and should be checked by someone who knows
+    the streets.
+29. **Quaysides are detected, not surveyed.** A water's edge becomes a vertical stone wall where no green lies just
+    inland, the water is open, it is not at a bridge and the run is at least 10 m long; everything else stays a
+    sloping bank. That is right at Exeter Quay but is a guess along other paved stretches of the river and canal.
+    Bollards are placed only at the Quay itself. The short Butts Ferry landing is drawn as a low stage, not walkable.

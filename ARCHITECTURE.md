@@ -152,3 +152,14 @@ Auto quality starts at medium, steps down when the 2 s average frame time > 22 m
   the set changes, so it never doubles a hi chunk's trees) and `world.farLamps()` -> `{ lamps: Float32Array [x,y,z..], version }`.
 - **Night city:** `life/lamps.js` draws one additive `city-glow` call (a warm pool per far lamp) when `viewHeight` > 120 and `uLit` > 0;
   wall **kind `12`** = far block wall (lo blocks): plain by day, a sparse speckle of lit windows from world position after dark.
+
+## Additions: bridge decks (loop 2)
+
+- Bridges over water are no longer raised terrain. The build leaves the ground and water beneath them alone and writes
+  separate deck geometry (deck slab, sides, parapet or railings) into the chunk's building mesh, so no extra draw call.
+- Hi chunk json carries `decks`: `[ax, az, ay, bx, bz, by, halfWidth, road 0/1]` per straight piece of deck.
+- `world.heightAt(x, z, yRef)` returns the deck top when over a deck. Pass the walker's present height as `yRef` so a
+  walker on a path that goes *under* a bridge stays on the ground. `surfaceClass` reports the deck's own surface over water.
+- Water takes cast shadows only faintly (`ground.js`), which removed the pale straight bands across the river.
+- The walk and torture tests cover bridges; the budget tool now runs with `weather=clear` so it never calls the live
+  weather service.

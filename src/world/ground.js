@@ -72,6 +72,11 @@ void main() {
     base = mix(base, wat, m.b); inkA = mix(inkA, rip * 0.4, m.b); inkCol = mix(inkCol, uWaterInk, m.b);
   }
   float lit; vec3 c = wash(base, n, p2, n1, n2, lit);
+  if (m.b > 0.001) {                                                                       // water takes cast shadows only faintly: at full strength the long winter
+    float ndl = dot(n, uSunDir), sun = smoothstep(-0.08, 0.14, ndl) * 0.62 + smoothstep(0.36, 0.6, ndl) * 0.38;   // shadows of the far bank left hard bands and pale
+    vec3 cw = base * mix(uShadeCol, uSunCol, mix(sun, lit, 0.3));                          // "paths" of sun across the river (between two buildings)
+    c = mix(c, mix(cw, cw * (0.6 + 0.6 * uSkyTint), max(n.y, 0.0) * 0.18), m.b);
+  }
   if (uWet > 0.01) {                                                                       // wet: darker paving/road with sky-tinted puddles
     float puddle = smoothstep(0.52, 0.68, vnoise(p2 * 0.13 + 4.0)) * hard;
     c *= 1.0 - uWet * (0.16 * hard + 0.06);

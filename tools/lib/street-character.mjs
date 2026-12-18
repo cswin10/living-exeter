@@ -84,6 +84,45 @@ export const STREETS = {
       { kind: 'town', house: true, wall: 'heavitree', shop: DOORS, top: [0, 0.3], w: 8 },
     ],
   }],
+  // The streets below are set from general knowledge of the streets, not from a photo fact sheet (DECISIONS.md 28). They are kept
+  // deliberately plain: only the broad character each street is well known for, no dressing, nothing specific to one building.
+  // South Street was largely destroyed in the 1942 bombing and rebuilt after the war as plain brick ranges of shops.
+  'South Street': [{
+    id: 'south-street', reach: 17, plot: [12, 22],
+    fronts: [
+      { kind: 'postwar', wall: 'brick_postwar', brick: true, shop: PLAIN_SHOPS, top: [0.2, 0.6], w: 55 },
+      { kind: 'postwar', wall: 'brick_brown', brick: true, shop: PLAIN_SHOPS, top: [0.2, 0.6], w: 25 },
+      { kind: 'postwar', wall: 'portland', shop: PLAIN_SHOPS, top: [0.2, 0.6], w: 20 },
+    ],
+  }],
+  // Fore Street: narrow mixed Georgian and Victorian shop fronts running down the hill, brick and painted render.
+  'Fore Street': [{
+    id: 'fore-street', reach: 15, plot: [5, 8.5],
+    fronts: [
+      { kind: 'town', wall: 'brick_deep', brick: true, shop: GEORGIAN_SHOPS, top: [0.1, 0.8], w: 28 },
+      { kind: 'town', wall: 'brick_red', brick: true, shop: GEORGIAN_SHOPS, top: [0.1, 0.8], w: 14 },
+      { kind: 'town', wall: 'wall_cream', shop: GEORGIAN_SHOPS, top: [0.2, 0.9], w: 26 },
+      { kind: 'town', wall: 'wall_white', shop: GEORGIAN_SHOPS, top: [0.2, 0.9], w: 22 },
+      { kind: 'town', wall: 'wall_yellow', shop: GEORGIAN_SHOPS, top: [0.2, 0.8], w: 6 },
+    ],
+  }],
+  // Palace Gate: a short residential street of Georgian houses between South Street and the Bishop's Palace gate.
+  'Palace Gate': [{
+    id: 'palace-gate', reach: 13, plot: [7, 12],
+    fronts: [
+      { kind: 'town', house: true, wall: 'brick_deep', brick: true, shop: DOORS, top: [0, 0.3], w: 45 },
+      { kind: 'town', house: true, wall: 'wall_cream', shop: DOORS, top: [0, 0.4], w: 30 },
+      { kind: 'town', house: true, wall: 'wall_white', shop: DOORS, top: [0, 0.4], w: 25 },
+    ],
+  }],
+  // Southernhay: the long Georgian red-brick terraces with white sashes, facing the gardens.
+  ...Object.fromEntries(['Southernhay West', 'Southernhay East', 'Southernhay'].map(n => [n, [{
+    id: n.toLowerCase().replace(/ /g, '-'), reach: 22, plot: [7, 9.5],
+    fronts: [
+      { kind: 'town', house: true, wall: 'brick_deep', brick: true, shop: DOORS, top: [0, 0.2], w: 70 },
+      { kind: 'town', house: true, wall: 'brick_red', brick: true, shop: DOORS, top: [0, 0.2], w: 30 },
+    ],
+  }]])),
 };
 export const MAX_REACH = Math.max(...Object.values(STREETS).flat().map(s => s.reach));
 

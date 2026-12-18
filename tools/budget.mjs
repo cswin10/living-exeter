@@ -41,7 +41,7 @@ for (const tier of ['high', 'medium', 'low']) for (const [name, q] of VIEWS) {
   const errors = []; let bytes = 0, reqs = 0, counting = true; const pending = [];
   page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('response', (r) => { if (!counting) return; pending.push(r.body().then(b => { bytes += b.length > 600 ? gz(b) : b.length; reqs++; }).catch(() => {})); });
-  await page.goto(`http://localhost:${PORT}/?shot=1&data=${DATA}&quality=${tier}&t=14&${q}`);
+  await page.goto(`http://localhost:${PORT}/?shot=1&data=${DATA}&quality=${tier}&t=14&weather=clear&${q}`);
   let ok = true;
   try { await page.waitForFunction('window.__ready === true', null, { timeout: 180000 }); } catch { ok = false; errors.push('never became ready'); }
   await Promise.all(pending); counting = false; const loadKB = bytes / 1024, loadReqs = reqs;
