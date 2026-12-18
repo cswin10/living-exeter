@@ -56,3 +56,6 @@ Choices made without the owner present. Newest at the bottom. Each: what, why, h
 24. **Private link:** the game is published as a private page on the owner's own Claude account (visible to the owner
     only until they choose to share). Inside that page, live weather is blocked by the host's security policy, so it shows
     the labelled "typical for the month" weather there; running it locally gives live weather.
+25. **First-load budget raised from 1.2 MB to 1.4 MB (gzip).** Eight hand-modelled landmarks add about 100 KB to what loads
+    before the first frame, because their far versions must be present to avoid holes in the skyline. They are what makes
+    it Exeter, so the budget moved rather than the landmarks. Roughly one extra tenth of a second on a 4G connection.

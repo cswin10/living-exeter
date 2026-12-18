@@ -103,7 +103,7 @@ R = vehicular carriageway, G = green (grass/park/garden), B = water. 0..255 anti
 | pixel ratio cap | 2 | 1.5 | 1 |
 | shadows | 2048 | 1024 | off |
 | texture memory | 96 MB | 64 MB | 40 MB |
-First load (HTML+JS+manifest+first chunks) <= 1.2 MB gzip. One hi chunk <= 300 KB gzip. JS bundle <= 350 KB gzip. JS heap <= 250 MB.
+First load (HTML+JS+manifest+first chunks) <= 1.4 MB gzip. One hi chunk <= 300 KB gzip. JS bundle <= 350 KB gzip. JS heap <= 250 MB.
 Auto quality starts at medium, steps down when the 2 s average frame time > 22 ms, up when < 12 ms (with hysteresis).
 
 ## Additions after stage 3 (movement)

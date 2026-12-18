@@ -134,8 +134,8 @@ export function build(K) {
   for (const z of [-3.3, 3.3, -SZ + 0.6, SZ - 0.6]) { S.box(SX - 0.9, SX, D, SH + 0.3, z - 0.65, z + 0.65, 'stone'); pinnacle(SX - 0.45, SH + 0.3, z, 0.8, 0.5, 1.6); }
   // doors
   S.add(onWall(pointedArch(3.6, 5.9), SX, 0, 0, 'W', 0.05), 'stone_light');
-  S.add(onWall(pointedArch(2.9, 5.3), SX, 0, 0, 'W', 0.1), 'door');
-  for (const z of [-7.6, 7.6]) { S.add(onWall(pointedArch(2.3, 3.9), SX, 0, z, 'W', 0.05), 'stone_light'); S.add(onWall(pointedArch(1.7, 3.4), SX, 0, z, 'W', 0.1), 'door'); }
+  S.add(onWall(pointedArch(2.9, 5.3), SX, 0, 0, 'W', 0.1), 'door_oak');
+  for (const z of [-7.6, 7.6]) { S.add(onWall(pointedArch(2.3, 3.9), SX, 0, z, 'W', 0.05), 'stone_light'); S.add(onWall(pointedArch(1.7, 3.4), SX, 0, z, 'W', 0.1), 'door_oak'); }
   // three tiers of niches with figures
   const nicheShape = roundArch(0.86, 1.75);
   for (const [y, fig] of HI ? [[1.6, 0.85], [4.0, 1.25], [6.6, 1.3]] : []) for (let i = 0; i < 17; i++) {
