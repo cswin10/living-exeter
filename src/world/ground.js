@@ -25,7 +25,7 @@ void main() {
   vec3 n = normalize(vN); vec2 p2 = vWp.xz;
   float far = smoothstep(60.0, 500.0, vDist);
   float n1 = vnoise(p2 * 0.19), n2 = vnoise(p2 * 1.1 + 7.0), nw = vnoise(p2 * 0.31);
-  vec3 cv = texture2D(uCover, vG + (vec2(nw, 1.0 - nw) - 0.5) * (1.3 / 260.0)).rgb;      // hand-wobbled boundaries (~0.5 m)
+  vec3 cv = texture2D(uCover, vG + (vec2(nw, 1.0 - nw) - 0.5) * (0.7 / 260.0)).rgb;      // hand-wobbled boundaries (~0.5 m)
   vec3 fw = max(fwidth(cv), vec3(1e-4)), d = (cv - 0.5) / fw;                              // signed pixels from each boundary
   vec3 m = clamp(d + 0.5, 0.0, 1.0);
   float mpp = max(fwidth(vWp.x), fwidth(vWp.z));                                           // ground metres per pixel
@@ -50,7 +50,7 @@ void main() {
   }
   if (m.b > 0.001) {                                                                       // water: flat wash with slow drifting ink ripples
     float t = uTime * 0.06;
-    vec3 wat = uWater * (0.93 + 0.1 * vnoise(p2 * 0.05 + vec2(t, 0.0)));
+    vec3 wat = uWater * (0.93 + 0.1 * vnoise(p2 * 0.05 + vec2(t, 0.0))) * (1.0 - 0.42 * uNight);   // the river goes dark at night
     float rc = p2.y * 0.55 + vnoise(p2 * vec2(0.08, 0.3) + vec2(t * 2.0, t)) * 3.0, rf = fwidth(rc);
     float rip = smoothstep(0.44 - rf, 0.44, abs(fract(rc) - 0.5)) * smoothstep(0.55, 0.7, vnoise(vec2(p2.x * 0.16 - t * 5.0, floor(rc + 0.5) * 9.1)));
     rip *= 1.0 - smoothstep(0.2, 0.6, rf);
@@ -60,7 +60,7 @@ void main() {
   if (uWet > 0.01) {                                                                       // wet: darker paving/road with sky-tinted puddles
     float puddle = smoothstep(0.52, 0.68, vnoise(p2 * 0.13 + 4.0)) * hard;
     c *= 1.0 - uWet * (0.16 * hard + 0.06);
-    c = mix(c, uSkyTint * (0.82 + 0.18 * lit), uWet * (0.16 * hard + 0.42 * puddle) * (0.6 + 0.4 * detail));
+    c = mix(c, uSkyTint * (0.82 + 0.18 * lit), uWet * (0.2 * hard + 0.6 * puddle) * (0.6 + 0.4 * detail));
   }
   // boundary ink: road kerbs, lawn edges, water's edge
   float w = uInkW * mix(0.95, 0.5, far) * (0.5 + 1.0 * n2);

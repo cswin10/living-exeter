@@ -69,6 +69,7 @@ function statusText(e, r) {
   const tail = weather.status === 'live' ? (clock.live ? 'live' : 'live weather, test time')
     : weather.status === 'preset' ? `test weather: ${weather.preset}`
     : weather.status === 'stale' ? `last reading (${r.source})`
+    : weather.status === 'typical' ? `typical for ${MONTHS[clock.month - 1]} (test date)`
     : weather.status === 'starting' ? 'checking the weather…' : `typical for ${MONTHS[clock.month - 1]} (live weather unavailable)`;
   return `Exeter ${e.clockLabel} · ${wx} · ${tail}`;
 }
@@ -79,16 +80,16 @@ function togglePanel(app) {
   const root = app.hud.root(); if (!root) return;
   panel = document.createElement('div');
   panel.style.cssText = 'pointer-events:auto;position:absolute;right:calc(8px + env(safe-area-inset-right));top:calc(120px + env(safe-area-inset-top));width:min(270px,78vw);background:#faf6ec;border:1.5px solid #3a2c26;border-radius:10px;padding:10px 12px;font:13px/1.4 Georgia,serif;color:#3a2c26;box-shadow:0 6px 24px rgba(40,30,20,.22)';
-  const btn = (label, data) => `<button data-k="${data}" style="font:inherit;background:#fff;border:1px solid #3a2c26;border-radius:6px;padding:4px 8px;margin:2px;cursor:pointer">${label}</button>`;
-  panel.innerHTML = `<div><b>Time</b> <span data-id="t"></span></div><input data-id="h" type="range" min="0" max="24" step="0.05" style="width:100%">
+  const btn = (label, data) => `<button data-k="${data}" style="font:inherit;background:#fff;border:1px solid #3a2c26;border-radius:6px;padding:9px 13px;margin:3px;min-width:44px;cursor:pointer">${label}</button>`;
+  panel.innerHTML = `<div><b>Time</b> <span data-id="t"></span></div><input data-id="h" type="range" min="0" max="24" step="0.05" style="width:100%;height:34px">
     <div>${btn('Live time', 'livetime')}</div><div style="margin-top:6px"><b>Season</b></div><div>${Object.keys(SEASON_DATES).map(s => btn(s[0].toUpperCase() + s.slice(1), 'season:' + s)).join('')}</div>
     <div style="margin-top:6px"><b>Weather</b></div><div>${btn('Live', 'wx:')}${Object.keys(PRESETS).map(p => btn(p[0].toUpperCase() + p.slice(1), 'wx:' + p)).join('')}</div>`;
   for (const t of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'touchstart', 'touchmove', 'keydown']) panel.addEventListener(t, (ev) => ev.stopPropagation());
   panel.querySelector('[data-id=h]').addEventListener('input', (ev) => { clock.setHour(+ev.target.value); statusT = 0; });
   panel.addEventListener('click', (ev) => {
     const k = ev.target.dataset?.k; if (!k) return;
-    if (k === 'livetime') clock.setLive();
-    else if (k.startsWith('season:')) { const [m, d] = SEASON_DATES[k.slice(7)]; clock.setDate(clock.year, m, d); }
+    if (k === 'livetime') { clock.setLive(); weather.setTestMonth(null); }
+    else if (k.startsWith('season:')) { const [m, d] = SEASON_DATES[k.slice(7)]; clock.setDate(clock.year, m, d); weather.setTestMonth(m === new Date().getMonth() + 1 ? null : m); }
     else if (k.startsWith('wx:')) { first = true; weather.setPreset(k.slice(3) || null); }
     statusT = 0;
   });

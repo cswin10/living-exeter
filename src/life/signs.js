@@ -9,7 +9,7 @@ let mesh, mat, tex, canvas, ctx, key = '', last = -9;
 export function init(app) {
   canvas = document.createElement('canvas'); canvas.width = CW * COLS; canvas.height = 1024; ctx = canvas.getContext('2d');
   tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.NoColorSpace; tex.anisotropy = 4; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
-  mat = new THREE.ShaderMaterial({ name: 'signs', side: THREE.DoubleSide, uniforms: { ...COMMON_UNIFORMS, uMap: { value: tex } },
+  mat = new THREE.ShaderMaterial({ name: 'signs', uniforms: { ...COMMON_UNIFORMS, uMap: { value: tex } },
     vertexShader: /* glsl */`
       attribute vec3 aInfo; varying vec2 vUv; varying vec3 vInfo; varying vec3 vN;
       ${COMMON_VERT}
@@ -19,7 +19,7 @@ export function init(app) {
       uniform sampler2D uMap; varying vec2 vUv; varying vec3 vInfo; varying vec3 vN;
       void main() {
         vec3 plate = vInfo.x > 1.5 ? uInk * 1.6 : vInfo.x > 0.5 ? vec3(0.93, 0.89, 0.78) : vec3(0.96, 0.96, 0.93);
-        vec3 c = (gl_FrontFacing && vInfo.x < 1.5) ? texture2D(uMap, vUv).rgb : plate;
+        vec3 c = vInfo.x < 1.5 ? texture2D(uMap, vUv).rgb : plate;
         float lit = 0.55 + 0.45 * smoothstep(-0.2, 0.5, dot(normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0), uSunDir));
         c *= mix(uShadeCol, uSunCol, lit); c = mix(c, c * 1.35 + 0.04, uNight * 0.5);       // stay legible after dark
         gl_FragColor = vec4(finish(c), 1.0);
@@ -48,13 +48,14 @@ function rebuild(app, list) {
     idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
   };
   list.forEach((l, i) => {
-    const s = drawSlot(i, l), street = l.kind === 'street', h = street ? 0.3 : 0.34, w = Math.min(h * s.aspect, 4.2), hh = w / s.aspect;
+    const s = drawSlot(i, l), street = l.kind === 'street', h = street ? 0.4 : 0.4, w = Math.min(h * s.aspect, 4.2), hh = w / s.aspect;
     const nx = Math.sin(l.ry), nz = Math.cos(l.ry), rx = nz, rz = -nx;            // quad front (+z) turned by ry about y
     const y = street ? l.y - 1.25 : l.y, c = [l.x + nx * 0.06, y, l.z + nz * 0.06];
     quad(c, [rx * w / 2, rz * w / 2], hh / 2, nx, nz, s, street ? 0 : 1);
+    if (street) quad([l.x - nx * 0.06, y, l.z - nz * 0.06], [-rx * w / 2, -rz * w / 2], hh / 2, -nx, -nz, s, 0);     // readable from both sides
     if (street) for (const e of [-0.8, 0.8]) {                                        // two short posts, like a pavement nameplate
       const px = l.x + rx * w / 2 * e, pz = l.z + rz * w / 2 * e, g = app.world.heightAt(px, pz);
-      quad([px - nx * 0.02, (g + y - hh / 2) / 2 + 0.0, pz - nz * 0.02], [rx * 0.035, rz * 0.035], (y - hh / 2 - g) / 2 + hh, nx, nz, s, 2);
+      for (const f of [1, -1]) quad([px, (g + y + hh / 2) / 2, pz], [rx * 0.035 * f, rz * 0.035 * f], (y + hh / 2 - g) / 2, nx * f, nz * f, s, 2);
     }
   });
   const g = mesh.geometry; g.dispose(); const ng = mesh.geometry = new THREE.BufferGeometry();

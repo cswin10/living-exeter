@@ -41,7 +41,7 @@ export function update(dt, app) {
   const hr = env.hour, dark = sstep(7, -5, el);
   const awake = hr >= 16 && hr < 22.5 ? 0.6 : hr >= 22.5 ? 0.6 - (hr - 22.5) / 1.5 * 0.42 : hr < 5 ? 0.07 : hr < 8 ? 0.07 + (hr - 5) / 3 * 0.38 : 0.4;
   U.uLit.value = Math.max(dark * awake, gloom * 0.14);
-  U.uShopLit.value = Math.max(dark * (hr >= 7 && hr < 20 ? 1 : 0.3), gloom * 0.5);
+  U.uShopLit.value = Math.max(dark * (hr >= 7 && hr < 20 ? 1 : 0.5), gloom * 0.5);
   // fog follows the horizon colour; lifts with the camera so the city view stays clear
   const lift = Math.max(0, app.viewHeight || 0), fogK = env.fog;
   U.uFogCol.value.fromArray(mix3(K.horizon, K.top, 0.12));

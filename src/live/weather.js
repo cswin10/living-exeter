@@ -43,10 +43,13 @@ export const PRESETS = {
 };
 const KEY = 'living-exeter:weather';
 export function makeWeather({ preset = null, order = PROVIDER_ORDER, month, refreshMinutes = 10, onChange = () => {} } = {}) {
-  const w = { reading: typicalWeather(month), status: 'starting', preset, lastError: null,
+  const w = { reading: typicalWeather(month), status: 'starting', preset, lastError: null, testMonth: null,
+    /** A test date in another month: show that month's typical weather (labelled) rather than today's live reading. null = back to live. */
+    setTestMonth(m) { w.testMonth = m || null; if (m) month = m; if (w.preset) w.setPreset(w.preset); else w.refresh(); },
     setPreset(name) { w.preset = name || null; if (w.preset) { w.reading = { ...typicalWeather(month), ...PRESETS[w.preset], source: `test: ${w.preset}`, live: false }; w.status = 'preset'; onChange(w); } else w.refresh(); },
     async refresh() {
       if (w.preset) return w.reading;
+      if (w.testMonth) { w.reading = typicalWeather(w.testMonth); w.status = 'typical'; onChange(w); return w.reading; }
       for (const name of order) {
         try { const r = await PROVIDERS[name](); w.reading = r; w.status = 'live'; w.lastError = null;
           try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), r })); } catch {}

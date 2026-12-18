@@ -717,7 +717,7 @@ let nStreetLabels = 0, nPlaceLabels = 0;
       const p = pointAlong(w.pts, d), list = placed.get(w.name) || [];
       if (list.some(q => Math.hypot(q[0] - p.x, q[1] - p.z) < 60)) continue;
       const first = (hash32(w.id + Math.round(d)) & 1) ? 1 : -1; let pos = null, side = first;
-      for (const [s, off] of [[first, w.hw + 0.4], [-first, w.hw + 0.4], [first, w.hw * 0.6], [-first, w.hw * 0.6]]) { const x = p.x - p.tz * s * off, z = p.z + p.tx * s * off; if (!inBuilding(x, z) && !nearLandmark(x, z, 3.5)) { pos = [x, z]; side = s; break; } }
+      for (const [s, off] of [[first, w.hw + 0.5], [-first, w.hw + 0.5], [first, w.hw + 1.4], [-first, w.hw + 1.4]]) { const x = p.x - p.tz * s * off, z = p.z + p.tx * s * off; if (!inBuilding(x, z) && !nearLandmark(x, z, 3.5) && !onCarriageway(x, z) && !inWater(x, z)) { pos = [x, z]; side = s; break; } }
       if (!pos) continue;
       if (!inBBox(pos[0], pos[1])) continue;
       list.push([p.x, p.z]); placed.set(w.name, list);
