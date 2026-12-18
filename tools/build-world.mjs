@@ -12,6 +12,7 @@ import { packChunk } from '../shared/chunkfile.mjs';
 import { initRoofs, skeleton } from './lib/roofs.mjs';
 import { loadOsm } from './lib/osm.mjs';
 import { loadFallback } from './lib/fallback.mjs';
+import { loadOverture } from './lib/overture.mjs';
 import { MeshBuilder } from './lib/mesh.mjs';
 import { Mask } from './lib/raster.mjs';
 import { checkWorld } from './lib/check.mjs';
@@ -55,11 +56,17 @@ function sampleGrid(G, x, z) {
 }
 const hAt = (x, z) => sampleGrid(HG, x, z);
 
-const HAVE_OSM = fs.existsSync(OSM_FILE);
-if (!HAVE_OSM && ARGS.has('--require-osm')) throw new Error('missing .cache/osm/osm.json — run `node tools/fetch-osm.mjs`');
-if (!HAVE_OSM) console.warn('\n*** WARNING: no OpenStreetMap cache. Building a DEGRADED world from OS Open Roads + LiDAR blobs (no places, water, green).\n*** Run `node tools/fetch-osm.mjs` and rebuild.\n');
-const SRC = HAVE_OSM ? loadOsm(OSM_FILE) : loadFallback(BBOX);
-log(`source: ${HAVE_OSM ? 'OpenStreetMap' : 'FALLBACK'} — ${SRC.nodes.length} nodes, ${SRC.ways.length} ways, ${SRC.polys.length} polygons`);
+// Source order: OpenStreetMap via Overture Maps (primary) -> OpenStreetMap via Overpass cache -> degraded LiDAR/OS fallback.
+// Force one with --source=overture|overpass|fallback.
+const OVERTURE_DIR = process.env.LX_OVERTURE || '.cache/overture';
+const want = [...ARGS].find(a => a.startsWith('--source='))?.slice(9) || (process.env.LX_OSM ? 'overpass' : null);
+const SOURCE = want || (fs.existsSync(`${OVERTURE_DIR}/building.json`) ? 'overture' : fs.existsSync(OSM_FILE) ? 'overpass' : 'fallback');
+const HAVE_OSM = SOURCE !== 'fallback';
+if (!HAVE_OSM && ARGS.has('--require-osm')) throw new Error('no OpenStreetMap data — run `python3 tools/fetch-overture.py` (or `node tools/fetch-osm.mjs`)');
+if (!HAVE_OSM) console.warn('\n*** WARNING: no OpenStreetMap data. Building a DEGRADED world from OS Open Roads + LiDAR blobs (no places, water, green).\n*** Run `python3 tools/fetch-overture.py` and rebuild.\n');
+const SRC = SOURCE === 'overture' ? loadOverture(OVERTURE_DIR) : SOURCE === 'overpass' ? loadOsm(OSM_FILE) : loadFallback(BBOX);
+SRC.bridgePolys ??= [];
+log(`source: ${SOURCE}${SRC.meta.release ? ' ' + SRC.meta.release : ''} — ${SRC.nodes.length} nodes, ${SRC.ways.length} ways, ${SRC.polys.length} polygons${SRC.meta.droppedNonOsm ? `, ${SRC.meta.droppedNonOsm} non-OSM features ignored` : ''}`);
 
 const BLOBS = JSON.parse(fs.readFileSync(`${EXTRACT}/lidar_buildings.json`, 'utf8'));
 const LTREES = JSON.parse(fs.readFileSync(`${EXTRACT}/lidar_trees.json`, 'utf8'));
@@ -92,24 +99,29 @@ function blobAt(x, z) {
 const VEH_W = { motorway: 9, trunk: 9, primary: 9, secondary: 8, tertiary: 7, residential: 5.5, unclassified: 5.5, living_street: 5.5, service: 3.5,
   motorway_link: 6, trunk_link: 6, primary_link: 6, secondary_link: 6, tertiary_link: 6, road: 5.5, busway: 6 };
 const PED_W = { pedestrian: 6, footway: 2.5, path: 2.5, cycleway: 2.5, steps: 2.5, track: 3, bridleway: 2.5, platform: 3 };
+const isBuilding = (t) => t.building && t.building !== 'no' && t.location !== 'underground';
+const rawBuildingIdx = new PolyIndex(32); for (const p of SRC.polys) if (isBuilding(p.tags)) rawBuildingIdx.add({ outer: p.outer, inners: p.inners });
 const ways = []; // usable highway centre lines
 const pavingPolys = []; // highway areas (plazas)
 for (const w of SRC.ways) {
   const t = w.tags, kind = t.highway; if (!kind) continue;
   const veh = kind in VEH_W, ped = kind in PED_W; if (!veh && !ped) continue;
   if (t.indoor === 'yes' || t.location === 'underground') continue;
-  const passage = t.tunnel === 'building_passage' || (t.covered && t.covered !== 'no');
-  if (t.tunnel && t.tunnel !== 'no' && t.tunnel !== 'building_passage' && !passage) continue; // real tunnels are underground: ignore
-  if (w.closed && t.area === 'yes') { pavingPolys.push({ outer: w.pts.slice(0, -1), inners: [], veh }); if (!t.name) continue; }
+  let passage = t.tunnel === 'building_passage' || (!!t.covered && t.covered !== 'no');
+  if (t.tunnel && t.tunnel !== 'no' && !passage) { // a tunnel through a building is a passage; a vehicle tunnel is underground (ignored);
+    const m = pointAlong(w.pts, lineLength(w.pts) / 2);   // a foot subway is kept as a surface path so routes stay connected
+    if (rawBuildingIdx.hit(m.x, m.z)) passage = true; else if (veh) continue;
+  }
+  if (w.closed && t.area === 'yes') { if (SOURCE === 'overpass') pavingPolys.push({ outer: w.pts.slice(0, -1), inners: [], veh }); if (!t.name) continue; }
   let width = parseFloat(t.width); if (!(width >= 1 && width <= 40)) width = veh ? VEH_W[kind] : PED_W[kind];
   const bridge = !!t.bridge && t.bridge !== 'no';
   const hw = width / 2;
   const priv = (t.access === 'private' || t.access === 'no') && !['yes', 'designated', 'permissive'].includes(t.foot);
   ways.push({ id: w.id, kind, name: t.name || null, w: width, hw, pts: w.pts, veh, bridge, passage,
     clear: (passage || bridge) ? hw : Math.min(hw - 0.5, 1.2),
-    walk: !priv && kind !== 'motorway' && kind !== 'motorway_link' && t.foot !== 'no', area: w.closed && t.area === 'yes' });
+    walk: !priv && kind !== 'motorway' && kind !== 'motorway_link' && t.foot !== 'no', area: w.closed && t.area === 'yes', crossing: t.footway === 'crossing' });
 }
-for (const p of SRC.polys) if (p.type === 'relation' && p.tags.highway && (p.tags.highway in PED_W || p.tags.highway in VEH_W)) pavingPolys.push({ outer: p.outer, inners: p.inners, veh: p.tags.highway in VEH_W });
+for (const p of SRC.polys) if ((p.type === 'relation' || SOURCE !== 'overpass') && p.tags.highway && (p.tags.highway in PED_W || p.tags.highway in VEH_W)) pavingPolys.push({ outer: p.outer, inners: p.inners, veh: p.tags.highway in VEH_W });
 ways.sort((a, b) => a.id - b.id);
 
 const SEG_PAD = 8;
@@ -133,8 +145,9 @@ const GREEN = { landuse: ['grass', 'meadow', 'recreation_ground', 'village_green
   natural: ['wood', 'scrub', 'grassland'], amenity: ['grave_yard'] };
 const isGreen = (t) => Object.entries(GREEN).some(([k, vs]) => vs.includes(t[k]));
 const isWater = (t) => (t.natural === 'water' || t.waterway === 'riverbank' || t.waterway === 'dock' || !!t.water) && t.tunnel !== 'culvert' && t.covered !== 'yes' && t.location !== 'underground';
-const isBuilding = (t) => t.building && t.building !== 'no' && t.location !== 'underground';
-const waterIdx = new PolyIndex(32), greenPolys = [], residentialPolys = [], buildingPolys = [];
+const waterIdx = new PolyIndex(32), greenPolys = [], residentialPolys = [], buildingPolys = [], retailIdx = new PolyIndex(64), bridgeIdx = new PolyIndex(32);
+for (const p of SRC.bridgePolys) bridgeIdx.add(p);
+const onBridgeDeck = (x, z) => !!bridgeIdx.hit(x, z);
 for (const p of SRC.polys) {
   if (!polyTouchesBBox(p)) continue;
   const t = p.tags;
@@ -143,6 +156,7 @@ for (const p of SRC.polys) {
   else if (isWater(t)) waterIdx.add({ outer: p.outer, inners: p.inners, id: p.id });
   else if (isGreen(t)) greenPolys.push(p);
   else if (t.landuse === 'residential') residentialPolys.push(p);
+  else if (t.landuse === 'retail' || t.landuse === 'commercial') retailIdx.add({ outer: p.outer, inners: p.inners });
 }
 const inWater = (x, z) => !!waterIdx.hit(x, z);
 const WATERLINE_W = { river: 20, canal: 9, stream: 2.5, ditch: 1.5, drain: 1.5 };
@@ -234,10 +248,22 @@ if (fs.existsSync(new URL('./build-landmarks.mjs', import.meta.url))) {
     log(`landmarks: ${LM.entries.map(e => e.id).join(', ') || 'none'}`);
   } catch (e) { console.warn('*** WARNING: build-landmarks.mjs failed, continuing without landmarks:', e.message); }
 }
-const suppressSet = new Set(LM.suppressOsm);
+const normId = (v) => { const m = /^(?:osm:)?(?:(way|relation|node)\/|([wrn]))(\d+)/.exec(String(v)); return m ? `${m[1] || { w: 'way', r: 'relation', n: 'node' }[m[2]]}/${m[3]}` : String(v); };
+const suppressSet = new Set(LM.suppressOsm.map(normId));
 const lmFootprints = [];
 for (const e of LM.entries) for (const r of (e.footprints || (e.footprint ? [e.footprint] : []))) if (r && r.length >= 3) lmFootprints.push({ outer: r, inners: [], bbox: ringBBox(r), id: e.id });
 const inLandmark = (x, z) => lmFootprints.some(f => x >= f.bbox[0] && x <= f.bbox[2] && z >= f.bbox[1] && z <= f.bbox[3] && pointInRing(x, z, f.outer));
+{ // sit each landmark on level ground: inside its footprint (+3 m) the terrain becomes the landmark's base height, blending out over 8 m
+  let n = 0;
+  for (const e of LM.entries) for (const f of lmFootprints.filter(f => f.id === e.id)) {
+    const R = 11, i0 = Math.max(0, Math.floor((f.bbox[0] - R - BBOX.x0) / STEP)), i1 = Math.min(NX - 1, Math.ceil((f.bbox[2] + R - BBOX.x0) / STEP)), j0 = Math.max(0, Math.floor((f.bbox[1] - R - BBOX.z0) / STEP)), j1 = Math.min(NZ - 1, Math.ceil((f.bbox[3] + R - BBOX.z0) / STEP));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = BBOX.x0 + i * STEP, z = BBOX.z0 + j * STEP, d = pointInRing(x, z, f.outer) ? 0 : distToRing(x, z, f.outer); if (d >= R) continue;
+      let t = d <= 3 ? 1 : 1 - (d - 3) / 8; t = t * t * (3 - 2 * t); const o = j * NX + i; HG[o] = HG[o] * (1 - t) + e.y * t; n++;
+    }
+  }
+  if (n) log(`landmark sites: ${n} height nodes levelled`);
+}
 // stopgap while no landmark bake exists: leave the Cathedral site empty for the hand-made model
 const stopgap = (x, z) => !HAVE_LM && x > -60 - 20 && x < 95 + 20 && z > -32 - 20 && z < 50 + 20;
 
@@ -300,13 +326,24 @@ const sharedWith = (b, a, c) => { const u = edgeUse.get(ekey(a, c)); return u &&
 // POIs (needed now: a shop/food place inside a footprint makes it a shop building)
 const POI_KEYS = ['amenity', 'shop', 'tourism', 'historic', 'leisure', 'office', 'craft', 'railway', 'public_transport', 'place'];
 const poiKind = (t) => { for (const k of POI_KEYS) if (t[k] && !(k === 'railway' && t[k] !== 'station')) return `${k}=${t[k]}`; return null; };
-const pois = []; { const seen = new Set();
-  for (const n of SRC.nodes) if (n.tags.name && poiKind(n.tags)) pois.push({ id: `node/${n.id}`, tags: n.tags, x: n.x, z: n.z, lon: n.lon, lat: n.lat, node: true });
+const PLACE_TAGS = ['name', 'alt_name', 'old_name', 'official_name', 'amenity', 'shop', 'tourism', 'historic', 'leisure', 'office', 'craft', 'public_transport', 'railway', 'place', 'cuisine', 'opening_hours', 'wheelchair',
+  'building', 'building:levels', 'religion', 'denomination', 'heritage', 'listed_status', 'start_date', 'wikidata', 'wikipedia', 'addr:housename', 'addr:housenumber', 'addr:street', 'addr:postcode', 'level', 'description', 'operator', 'brand',
+  'memorial', 'artwork_type', 'information', 'landuse', 'natural', 'water', 'waterway', 'man_made', 'bridge', 'highway', 'sport', 'site', 'education'];
+const subset = (t) => Object.fromEntries(PLACE_TAGS.filter(k => t[k] !== undefined).map(k => [k, t[k]]));
+// pois: { pid, name, kind, tags, x, z, lon, lat, mode: 'node'|'building'|'area'|'none', buildingId? }   (mode 'none' = listed in places.json, no sign)
+const pois = [];
+if (SRC.pois) for (const q of SRC.pois) pois.push({ pid: `osm:${q.id}`, name: q.name, kind: q.kind, tags: subset(q.tags), x: q.x, z: q.z, lon: q.lon, lat: q.lat,
+  mode: q.building ? 'building' : (q.water || q.line) ? 'none' : q.area ? 'area' : 'node', buildingId: q.building });
+else { const seen = new Set();
+  for (const n of SRC.nodes) if (n.tags.name && poiKind(n.tags)) pois.push({ pid: `osm:node/${n.id}`, name: n.tags.name, kind: poiKind(n.tags), tags: subset(n.tags), raw: n.tags, x: n.x, z: n.z, lon: n.lon, lat: n.lat,
+    mode: poiKind(n.tags).startsWith('place=') || parseFloat(n.tags.level) < 0 ? 'none' : 'node' });
   for (const p of SRC.polys) { if (!p.tags.name || !poiKind(p.tags) || seen.has(p.type + p.id)) continue; seen.add(p.type + p.id);
-    const c = interiorPoint(p), ll = toLonLat(c[0], c[1]); pois.push({ id: `${p.type}/${p.id}`, tags: p.tags, x: r2(c[0]), z: r2(c[1]), lon: +ll[0].toFixed(7), lat: +ll[1].toFixed(7), node: false, poly: p }); }
-  pois.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const c = interiorPoint(p), ll = toLonLat(c[0], c[1]), k = poiKind(p.tags);
+    pois.push({ pid: `osm:${p.type}/${p.id}`, name: p.tags.name, kind: k, tags: subset(p.tags), raw: p.tags, x: r2(c[0]), z: r2(c[1]), lon: +ll[0].toFixed(7), lat: +ll[1].toFixed(7),
+      mode: isBuilding(p.tags) ? 'building' : (p.tags.highway || k.startsWith('place=') || isWater(p.tags)) ? 'none' : 'area', buildingId: `${p.type}/${p.id}` }); }
 }
-for (const q of pois) if (q.node && (q.tags.shop || SHOP_AMENITY.has(q.tags.amenity))) { const b = inBuilding(q.x, q.z); if (b) b.hasShop = true; }
+pois.sort((a, b) => (a.pid < b.pid ? -1 : a.pid > b.pid ? 1 : 0));
+for (const q of pois) if (q.mode === 'node' && q.raw && (q.raw.shop || SHOP_AMENITY.has(q.raw.amenity))) { const b = inBuilding(q.x, q.z); if (b) b.hasShop = true; }
 
 function classify(b) {
   const t = b.tags, T = String(t.building).toLowerCase();
@@ -316,6 +353,14 @@ function classify(b) {
   if (INDUS_T.has(T)) return { kind: 4, big: true };
   if (SHOP_T.has(T) || t.shop || SHOP_AMENITY.has(t.amenity) || b.hasShop) return { kind: 2, big: T === 'retail' || T === 'commercial' || T === 'supermarket' };
   if (CIVIC_T.has(T) || t.office || CIVIC_AMENITY.has(t.amenity) || t.tourism === 'hotel' || t.tourism === 'museum') return { kind: 3 };
+  const S = t._subtype; // Overture grouping of the OSM building value
+  if (S === 'religious') return { kind: 8 };
+  if (S === 'outbuilding' || S === 'service') return { kind: 0, small: true };
+  if (S === 'industrial' || S === 'agricultural') return { kind: 4, big: true };
+  if (S === 'commercial') return { kind: 2 };
+  if (S === 'civic' || S === 'education' || S === 'medical' || S === 'entertainment' || S === 'transportation' || S === 'military') return { kind: 3 };
+  // untyped buildings inside OSM landuse=retail/commercial get shopfronts
+  if ((T === 'yes' || !S) && !['house', 'detached', 'semidetached_house', 'terrace', 'residential', 'apartments', 'bungalow'].includes(T) && b.area > 30 && retailIdx.hit(b.cx, b.cz)) return { kind: 2 };
   return { kind: 1 };
 }
 const DEFAULT_H = { house: 5.6, detached: 5.6, semidetached_house: 5.6, terrace: 5.8, residential: 6, bungalow: 3, apartments: 10, retail: 8, commercial: 9, office: 11, hotel: 12,
@@ -605,7 +650,7 @@ for (const w of barriers.sort((a, b) => a.id - b.id)) {
 for (const p of waterIdx.items) for (const r of [p.outer, ...p.inners]) for (let i = 0; i < r.length; i++) { const a = r[i], c = r[(i + 1) % r.length];
   // an edge shared by two water polygons is not a shore (rivers are mapped in sections)
   const l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1, ox = (c[1] - a[1]) / l * 0.4, oz = -(c[0] - a[0]) / l * 0.4;
-  addCollider(a[0], a[1], c[0], c[1], 'water', (x, z) => inClearance(x, z) || (inWater(x + ox, z + oz) && inWater(x - ox, z - oz))); }
+  addCollider(a[0], a[1], c[0], c[1], 'water', (x, z) => inClearance(x, z) || onBridgeDeck(x, z) || (inWater(x + ox, z + oz) && inWater(x - ox, z - oz))); }
 for (const w of ways) { // parapets: both sides of every stretch of way that runs over water
   if (w.area) continue; const off = Math.max(w.hw, w.clear) + 0.1;
   for (let i = 1; i < w.pts.length; i++) { const a = w.pts[i - 1], b = w.pts[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l < 0.05) continue; const nx = -(b[1] - a[1]) / l, nz = (b[0] - a[0]) / l;
@@ -664,7 +709,7 @@ for (const w of ways) { if (!w.walk) continue;
 const ryOf = (fx, fz) => +Math.atan2(fx, fz).toFixed(3); // quad front (+z) turned to face (fx,fz)
 let nStreetLabels = 0, nPlaceLabels = 0;
 { const placed = new Map(); // name -> [[x,z]]
-  for (const w of ways) { if (!w.name || !w.walk) continue;
+  for (const w of ways) { if (!w.name || !w.walk || w.crossing) continue;
     const L = lineLength(w.pts); if (L < 4) continue;
     const ds = []; if (L < 95) ds.push(L / 2); else for (let d = 35; d < L - 20; d += 80) ds.push(d);
     for (const d of ds) {
@@ -678,47 +723,47 @@ let nStreetLabels = 0, nPlaceLabels = 0;
       chunkAt(pos[0], pos[1]).labels.push({ t: w.name, kind: 'street', x: r2(pos[0]), y: r2(hAt(pos[0], pos[1]) + 2.6), z: r2(pos[1]), ry: ryOf(p.tz * side, -p.tx * side), placeId: null }); nStreetLabels++;
     } }
 }
-const PLACE_TAGS = ['name', 'alt_name', 'old_name', 'official_name', 'amenity', 'shop', 'tourism', 'historic', 'leisure', 'office', 'craft', 'public_transport', 'railway', 'place', 'cuisine', 'opening_hours', 'wheelchair',
-  'building', 'religion', 'denomination', 'heritage', 'listed_status', 'start_date', 'wikidata', 'wikipedia', 'addr:housename', 'addr:housenumber', 'addr:street', 'addr:postcode', 'level', 'description', 'operator', 'brand', 'memorial', 'artwork_type', 'information'];
 const places = [];
 { const labelGrid = new Grid(4);
-  const keptById = new Map(buildings.map(b => [b.id, b]));
+  const byId = new Map(); for (const o of allBuildingIdx.items) { const p = byId.get(o.id); if (!p || o.area > p.area) byId.set(o.id, o); }
+  const kept = new Set(buildings);
+  const namedStreet = (w) => !!w.name && !w.area && !w.crossing && !w.passage;
   for (const q of pois) {
     if (!inBBox(q.x, q.z)) continue;
-    const kind = poiKind(q.tags), id = `osm:${q.id}`;
-    places.push({ id, name: q.tags.name, kind, tags: Object.fromEntries(PLACE_TAGS.filter(k => q.tags[k] !== undefined).map(k => [k, q.tags[k]])), lon: q.lon, lat: q.lat, x: q.x, z: q.z, chunk: chunkKey(q.x, q.z) });
-    if (kind.startsWith('place=') || (!q.node && q.poly.tags.highway) || parseFloat(q.tags.level) < 0 || q.tags.location === 'underground') continue;
-    if (inLandmark(q.x, q.z)) continue; // the landmark model owns its own site
-    // which building?
-    let b = q.node ? inBuilding(q.x, q.z) : (isBuilding(q.poly.tags) ? allBuildingIdx.items.find(o => o.id === q.id) || inBuilding(q.x, q.z) : inBuilding(q.x, q.z));
-    if (!b && q.node) { let bd = 12; for (const o of allBuildingIdx.near(q.x, q.z, 12)) { const d = distToRing(q.x, q.z, o.outer); if (d < bd) { bd = d; b = o; } } }
-    if (!q.node && !isBuilding(q.poly.tags) && !b) b = null;
-    if (b && (b.suppressed || !keptById.has(b.id))) continue;
-    const street = nearestWay(q.x, q.z, 60, b ? (w) => !w.area : null) || null;
+    places.push({ id: q.pid, name: q.name, kind: q.kind, tags: q.tags, lon: q.lon, lat: q.lat, x: q.x, z: q.z, chunk: chunkKey(q.x, q.z) });
+    if (q.mode === 'none' || inLandmark(q.x, q.z)) continue; // the landmark model owns its own site
+    let b = null;
+    if (q.mode === 'building') { b = byId.get(q.buildingId) || inBuilding(q.x, q.z); if (!b) continue; }
+    else if (q.mode === 'node') { b = inBuilding(q.x, q.z); if (!b) { let bd = 12; for (const o of allBuildingIdx.near(q.x, q.z, 12)) { const d = distToRing(q.x, q.z, o.outer); if (d < bd) { bd = d; b = o; } } } }
+    else if (inBuilding(q.x, q.z) || inWater(q.x, q.z)) continue;
+    if (b && !kept.has(b)) continue;
     let L = null;
     if (b) {
-      // street point outside the building if possible
-      let S = null, sd = Infinity;
-      for (const s of wayGrid.query(q.x - 60, q.z - 60, q.x + 60, q.z + 60)) { if (s.w.passage) continue; const c = closestOnSeg(q.x, q.z, s.ax, s.az, s.bx, s.bz); if (c.d < sd && !pointInPoly(c.x, c.z, b)) { sd = c.d; S = c; } }
-      if (!S && street) S = street;
-      const ref = S || { x: q.x, z: q.z };
+      // the wall that faces the nearest NAMED street (else the nearest way of any kind), seen from outside the building
+      const pickStreet = (filter) => { let S = null, sd = Infinity; for (const s of wayGrid.query(b.bbox[0] - 45, b.bbox[1] - 45, b.bbox[2] + 45, b.bbox[3] + 45)) { if (!filter(s.w)) continue;
+        const c = closestOnSeg(q.x, q.z, s.ax, s.az, s.bx, s.bz); if (pointInPoly(c.x, c.z, b)) continue; const d = distToRing(c.x, c.z, b.outer); if (d < sd) { sd = d; S = c; } } return S && sd < 45 ? S : null; };
+      const ref = pickStreet(namedStreet) || pickStreet((w) => !w.passage && !w.area) || { x: q.x, z: q.z };
       let best = null;
       for (let i = 0; i < b.outer.length; i++) { const a = b.outer[i], c = b.outer[(i + 1) % b.outer.length], len = Math.hypot(c[0] - a[0], c[1] - a[1]); if (len < 1.2 || sharedWith(b, a, c)) continue;
-        const d = closestOnSeg(ref.x, ref.z, a[0], a[1], c[0], c[1]).d; if (!best || d < best.d) best = { d, a, c, len }; }
+        const nx = (c[1] - a[1]) / len, nz = -(c[0] - a[0]) / len, cl = closestOnSeg(ref.x, ref.z, a[0], a[1], c[0], c[1]);
+        const facing = (ref.x - cl.x) * nx + (ref.z - cl.z) * nz > 0 ? 0 : 6; // prefer walls whose outside looks at the street
+        const d = cl.d + facing - Math.min(len, 6) * 0.15; if (!best || d < best.d) best = { d, a, c, len, nx, nz }; }
       if (best) {
-        const { a, c, len } = best, src = q.node ? q : ref, m = Math.min(0.6, len / 2) / len;
+        const { a, c, len, nx, nz } = best, src = q.mode === 'node' ? q : ref, m = Math.min(0.6, len / 2) / len;
         let t = ((src.x - a[0]) * (c[0] - a[0]) + (src.z - a[1]) * (c[1] - a[1])) / (len * len); t = Math.max(m, Math.min(1 - m, t));
-        const nx = (c[1] - a[1]) / len, nz = -(c[0] - a[0]) / len, x = a[0] + (c[0] - a[0]) * t + nx * 0.25, z = a[1] + (c[1] - a[1]) * t + nz * 0.25;
+        if (q.mode === 'building' && len < 14) t = 0.5; // whole-building names sit centred on short fronts
+        const x = a[0] + (c[0] - a[0]) * t + nx * 0.25, z = a[1] + (c[1] - a[1]) * t + nz * 0.25;
         L = { x, z, y: hAt(x, z) + 3.3, ry: ryOf(nx, nz) };
       }
     }
-    if (!L) { const fx = street ? street.x - q.x : 0, fz = street ? street.z - q.z : 1, l = Math.hypot(fx, fz) || 1; L = { x: q.x, z: q.z, y: hAt(q.x, q.z) + 2.6, ry: ryOf(fx / l, fz / l) }; }
+    if (!L) { const street = nearestWay(q.x, q.z, 60, namedStreet) || nearestWay(q.x, q.z, 60, (w) => !w.area);
+      const fx = street ? street.x - q.x : 0, fz = street ? street.z - q.z : 1, l = Math.hypot(fx, fz) || 1; L = { x: q.x, z: q.z, y: hAt(q.x, q.z) + 2.6, ry: ryOf(fx / l, fz / l) }; }
     if (!inBBox(L.x, L.z)) continue;
     let ok = false;
     for (let tries = 0; tries < 4 && !ok; tries++) { ok = !labelGrid.query(L.x - 2.2, L.z - 2.2, L.x + 2.2, L.z + 2.2).some(o => Math.hypot(o.x - L.x, o.z - L.z) < 2.2 && Math.abs(o.y - L.y) < 0.6); if (!ok) L.y += 0.7; }
     if (!ok) continue;
     labelGrid.insertBBox(L.x, L.z, L.x, L.z, L);
-    chunkAt(L.x, L.z).labels.push({ t: q.tags.name, kind: 'place', x: r2(L.x), y: r2(L.y), z: r2(L.z), ry: L.ry, placeId: id }); nPlaceLabels++;
+    chunkAt(L.x, L.z).labels.push({ t: q.name, kind: 'place', x: r2(L.x), y: r2(L.y), z: r2(L.z), ry: L.ry, placeId: q.pid }); nPlaceLabels++;
   }
 }
 log(`labels: ${nStreetLabels} street, ${nPlaceLabels} place — places.json: ${places.length}`);
@@ -742,6 +787,7 @@ function rasterGround(x0, z0, W, H, s) { // -> {R,G,B} masks covering [x0, x0+W*
   for (const p of waterIdx.items) if (hit(p.bbox)) { const rings = [p.outer, ...p.inners]; B.fillRings(rings, 1); }
   for (const l of waterLines) if (hit(l.bbox, l.hw)) B.line(l.pts, l.hw, 1);
   for (const w of lw) if (w.bridge && !w.area) B.line(w.pts, w.hw + 0.75, 0); // bridges: deck over the water
+  for (const p of bridgeIdx.items) if (hit(p.bbox)) B.fillRings([p.outer, ...p.inners], 0);
   for (const p of pavingPolys) if (hit(p.bbox)) G.fillRings([p.outer, ...p.inners], 0); // plazas
   for (const w of lw) if (!w.veh && !w.area) G.line(w.pts, w.hw, 0); // footpaths and pedestrian streets are paving
   for (const w of lw) if (w.veh && !w.area) { R.line(w.pts, w.hw, 1); G.line(w.pts, w.hw, 0); B.line(w.pts, w.hw, 0); }
@@ -785,19 +831,20 @@ for (const c of chunks.values()) {
   const spawn = { x: -78, z: -8 }, look = { x: -52, z: 0 };
   const manifest = {
     v: 1, origin: { lon: ORIGIN.lon, lat: ORIGIN.lat }, chunk: CHUNK, bbox: BBOX, chunks: manifestChunks,
-    // heading: radians about +y, 0 = facing +z (south), direction = (sin h, cos h) — same convention as label `ry`; lookAt given too
+    // lookAt is authoritative. heading = atan2(dx, dz) towards lookAt: radians about +y, 0 = facing +z (south), +pi/2 = facing +x (east).
     spawn: { ...spawn, heading: +Math.atan2(look.x - spawn.x, look.z - spawn.z).toFixed(4), lookAt: look },
     heights: { file: 'heights.bin', x0: BBOX.x0, z0: BBOX.z0, step, nx, nz },
     landmarks: LM.entries.map(e => ({ id: e.id, name: e.name, x: e.x, y: e.y, z: e.z, ry: e.ry, hi: e.hi, lo: e.lo, radius: e.radius, ...(e.footprint ? { footprint: e.footprint } : {}) })),
     credits: [
-      ...(HAVE_OSM ? ['Map data © OpenStreetMap contributors (ODbL 1.0) — openstreetmap.org/copyright'] : []),
+      ...(SOURCE === 'overture' ? ['Map data © OpenStreetMap contributors (ODbL), via Overture Maps Foundation — openstreetmap.org/copyright'] : []),
+      ...(SOURCE === 'overpass' ? ['Map data © OpenStreetMap contributors (ODbL 1.0) — openstreetmap.org/copyright'] : []),
       'Terrain and heights: Environment Agency National LiDAR Programme © Environment Agency copyright and/or database right 2022. All rights reserved. (Open Government Licence v3.0)',
       'Building heights, tree crowns and terrain tiles via Exeter-3D-City-Model by Peter S (MIT)',
       'Contains OS data © Crown copyright and database right 2026 (OS OpenData, Open Government Licence v3.0)',
       'Weather data by Open-Meteo.com (CC BY 4.0)',
     ],
     built: new Date().toISOString(),
-    sources: { osm: HAVE_OSM, osmFetched: SRC.meta.fetched || null, osmBase: SRC.meta.osmBase || null, fallback: !HAVE_OSM ? 'OS Open Roads + LiDAR blobs (no OSM cache at build time)' : null,
+    sources: { osm: HAVE_OSM, via: SOURCE === 'overture' ? 'Overture Maps Foundation' : SOURCE === 'overpass' ? 'Overpass API' : null, overtureRelease: SRC.meta.release || null, osmFetched: SRC.meta.fetched || null, osmBase: SRC.meta.osmBase || null, fallback: !HAVE_OSM ? 'OS Open Roads + LiDAR blobs (no OSM cache at build time)' : null,
       lidar: 'Environment Agency LiDAR 2022 via petersolan/Exeter-3D-City-Model', lampsSynthetic: LAMPS_SYNTHETIC, lampsOsm: osmLamps.length, gardensInferred: INFER_GARDENS && residentialPolys.length > 0,
       landmarksBaked: HAVE_LM, counts: { buildings: buildings.length, trees: nTrees, lamps: nLamps, places: places.length, streetLabels: nStreetLabels, placeLabels: nPlaceLabels } },
   };

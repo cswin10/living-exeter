@@ -34,3 +34,8 @@ Choices made without the owner present. Newest at the bottom. Each: what, why, h
     added: the other free candidates either need a key or an identifying header a browser cannot send.
 13. **Stages 2, 3 and 4 are developed in parallel where their files do not overlap**, then tested and committed in stage order.
 14. **Street lamps are generated** along streets (OSM has almost none mapped here). They are scenery, not named places.
+15. **Usage limit hit at ~23:30 UTC on 17 Dec.** Six parallel agents exhausted the account's 5-hour allowance in about an hour
+    and the session stalled until the next morning. From here on at most two agents run at once and the owner session does
+    more of the work directly. Slower, but it keeps going.
+16. **Private gardens are inferred as green** where OSM has no land-use polygon but the land is enclosed and unbuilt
+    (`gardensInferred` in the manifest). Cosmetic only.
