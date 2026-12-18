@@ -105,3 +105,12 @@ R = vehicular carriageway, G = green (grass/park/garden), B = water. 0..255 anti
 | texture memory | 96 MB | 64 MB | 40 MB |
 First load (HTML+JS+manifest+first chunks) <= 1.2 MB gzip. One hi chunk <= 300 KB gzip. JS bundle <= 350 KB gzip. JS heap <= 250 MB.
 Auto quality starts at medium, steps down when the 2 s average frame time > 22 ms, up when < 12 ms (with hysteresis).
+
+## Additions after stage 3 (movement)
+- `world.surfaceAt(x,z)` / `surfaceClass`, `world.inArea(x,z)`, `world.collidersReady(x,z,pad)` (walking waits for walls to load),
+  `world.topAt(x,z,r)` (roof height for the camera), `colliders.raycast` / `penetrates`; `colliders.move` sub-steps at half the radius.
+- Landmark files carry no colliders yet: `world.js` derives wall-foot segments from the landmark mesh at load (`wallBases`). Doors are solid.
+- `window.__player`: `state()`, `walkTo(x,z,{run})`, `teleport(x,z)`, `setZoom(z, instant)`, `sim(seconds, dt, input)`, `input(obj|null)`.
+- Extra URL options: `?yaw=`, `?zoom=0..1`, `?h=` (city height), `?speed=N`.
+- Test pages should stub `/@vite/client` (see `tools/playtest-walk.mjs`): Vite reloads the page whenever any file is edited.
+- `app.busyness` (0..1, people.js), `app.gulls` (0..1, gulls.js), `app.peopleCount`.

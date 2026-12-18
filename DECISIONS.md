@@ -39,3 +39,20 @@ Choices made without the owner present. Newest at the bottom. Each: what, why, h
     more of the work directly. Slower, but it keeps going.
 16. **Private gardens are inferred as green** where OSM has no land-use polygon but the land is enclosed and unbuilt
     (`gardensInferred` in the manifest). Cosmetic only.
+17. **Live weather now verified** (18 Dec): Open-Meteo answers from the build machine again and the app showed a real
+    reading ("8° overcast, wind SW", marked "live"). Entry 12's worry no longer applies; the labelled fallback stays for outages.
+18. **Stage 4 (live time and weather), people, signs, lamps, gulls and sound were written by the owner session directly**
+    rather than by agents, to stay inside the usage allowance. Trees, movement, landmarks and playtesting used one agent each.
+19. **How busy the streets are follows a generic town-centre daily rhythm** (quiet at night, busiest around midday, thinner
+    in rain). It is not measured footfall and makes no claim about any real place or its opening hours.
+20. **People keep to mapped streets and paths**; on roads with traffic they walk beside the carriageway. No vehicles are
+    simulated in this version.
+21. **Street name signs are white plates on short posts beside the street** (text only). Place-name boards use the name
+    exactly as mapped in OpenStreetMap. Shop and cafe names are absent (see entry 10), which is better than guessing.
+22. **Anti-stuck is conservative**: the walker is only moved by the game if it is found inside a wall, in water, off the
+    map, or boxed in with no free direction. Trees are not solid.
+23. **Landmark collisions are derived from the landmark model at load** (wall feet), because the landmark files do not
+    carry colliders yet. Doors are solid: interiors are out of scope for this version.
+24. **Private link:** the game is published as a private page on the owner's own Claude account (visible to the owner
+    only until they choose to share). Inside that page, live weather is blocked by the host's security policy, so it shows
+    the labelled "typical for the month" weather there; running it locally gives live weather.
