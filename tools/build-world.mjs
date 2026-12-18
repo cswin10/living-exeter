@@ -993,7 +993,10 @@ function addTree(x, z, h, cr, key) {
   treeGrid.insertBBox(x, z, x, z, [x, z]);
   chunkAt(x, z).trees.push(r2(x), r2(z), +h.toFixed(1), +cr.toFixed(1), +(hash32(key) / 4294967296).toFixed(3), 0); nTrees++; return true;
 }
-const treeBlocked = (x, z) => inBuilding(x, z) || inLandmark(x, z) || onCarriageway(x, z) || inWater(x, z);
+// in the roadway: on a carriageway (plus a kerb's width: LiDAR tree positions are a metre or two out), or in the middle of a pedestrian street
+const inRoadway = (x, z, m) => { for (const s of wayGrid.at(x, z)) { if (s.w.area) continue; const d = distPointSeg(x, z, s.ax, s.az, s.bx, s.bz);
+  if (s.w.veh ? d < s.w.hw + m : s.w.kind === 'pedestrian' && d < Math.min(2.2, s.w.hw * 0.7)) return true; } return false; };
+const treeBlocked = (x, z) => inBuilding(x, z) || inLandmark(x, z) || inRoadway(x, z, 1.0) || inWater(x, z);
 LTREES.forEach((t, i) => { const [x, z, h, d] = t; if (!(h >= 3) || treeBlocked(x, z)) return; addTree(x, z, Math.min(35, h), Math.min(8, Math.max(1, (d || 4) / 2)), i * 2654435761 + 17); });
 const nLidarTrees = nTrees;
 const treeNear = (x, z, d) => treeGrid.query(x - d, z - d, x + d, z + d).some(p => Math.hypot(p[0] - x, p[1] - z) < d);
@@ -1006,7 +1009,7 @@ const LAMPS_SYNTHETIC = osmLamps.length < 200; let nLamps = 0;
 { const lampGrid = new Grid(16);
   const near = (x, z, d) => lampGrid.query(x - d, z - d, x + d, z + d).some(p => Math.hypot(p[0] - x, p[1] - z) < d);
   const add = (x, z) => { if (!inBBox(x, z)) return; lampGrid.insertBBox(x, z, x, z, [x, z]); chunkAt(x, z).lamps.push(r2(x), r2(hWalk(x, z)), r2(z)); nLamps++; };
-  for (const n of osmLamps) if (!near(n.x, n.z, 2)) add(n.x, n.z);
+  for (const n of osmLamps) if (!near(n.x, n.z, 2) && !inRoadway(n.x, n.z, 0)) add(n.x, n.z);
   if (LAMPS_SYNTHETIC) for (const w of ways) {
     if (STREETS[w.name]?.some(s => s.lanterns)) continue;            // wall lanterns instead of posts (street dressing below)
     if (w.area || w.passage || !(w.kind === 'pedestrian' || (w.veh && w.kind !== 'service' && w.kind !== 'motorway' && w.kind !== 'motorway_link'))) continue;

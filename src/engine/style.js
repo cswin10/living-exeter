@@ -18,7 +18,7 @@ export const DOOR_INDEX = PALETTE.findIndex(([k]) => k === 'door');
 export const STYLE = {
   ink: hex('#3a2c26'), inkNight: hex('#161a30'),
   glow: hex('#ffc873'),                    // lit windows
-  ground: { paving: hex('#ece4d2'), road: hex('#d6d4cf'), grass: hex('#bfd6aa'), water: hex('#a4cbcd'), grassInk: hex('#6f9a63'), waterInk: hex('#5f8f9c') },
+  ground: { paving: hex('#ebe1cb'), road: hex('#c5c4c4'), grass: hex('#bfd6aa'), water: hex('#a4cbcd'), grassInk: hex('#6f9a63'), waterInk: hex('#5f8f9c') },
   // Light keyframes: [sun tint on lit faces, tint in shade / cast shadow]. Blended by sun elevation in lights.js.
   light: {
     day:    { sun: [1.04, 1.00, 0.95], shade: [0.82, 0.83, 0.93] },

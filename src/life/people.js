@@ -188,6 +188,7 @@ export function update(dt, app) {
     if (w?.collide) { const c = w.collide(x, z, 0.3); x = c.x; z = c.z; }
     // keep a polite gap from the player
     if (pl.mode === 'walk') { const dx = x - pl.x, dz = z - pl.z, dd = Math.hypot(dx, dz); if (dd < 0.7 && dd > 1e-3) { x += dx / dd * (0.7 - dd); z += dz / dd * (0.7 - dd); } }
+    { const cp = app.camera?.position; if (cp && pl.mode === 'walk') { const dx = x - cp.x, dz = z - cp.z, dd = Math.hypot(dx, dz); if (dd < 1.2 && dd > 1e-3) { x += dx / dd * (1.2 - dd); z += dz / dd * (1.2 - dd); } } }   // and step round the camera, not through it
     q.x += (x - q.x) * Math.min(1, dt * 6); q.z += (z - q.z) * Math.min(1, dt * 6); q.y = w ? w.heightAt(q.x, q.z, q.y) : 0;
     const want_h = q.idle ? q.heading : Math.atan2(T.dx * q.dir, -T.dz * q.dir); let dh = want_h - q.heading; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); q.heading += dh * Math.min(1, dt * 5);
     q.grow = Math.min(1, q.grow + dt * 1.5);

@@ -270,11 +270,12 @@ function overlay(css) { const d = document.createElement('div'); d.style.cssText
 function makeHint() {
   const touch = matchMedia('(pointer: coarse)').matches, d = document.createElement('div');
   d.textContent = touch ? 'Left thumb walks · right thumb looks · pinch to pull up over the city' : 'W A S D to walk · drag to look · scroll to pull up over the city';
-  d.style.cssText = 'position:fixed;left:50%;bottom:calc(52px + env(safe-area-inset-bottom));transform:translateX(-50%);max-width:84vw;text-align:center;pointer-events:none;z-index:4;' +
+  d.style.cssText = 'position:fixed;left:50%;bottom:calc(' + (touch ? 104 : 52) + 'px + env(safe-area-inset-bottom));transform:translateX(-50%);max-width:84vw;text-align:center;pointer-events:none;z-index:4;' +
     'font:italic 14px Georgia,serif;color:#3a2c26;background:rgba(250,246,236,.82);border-radius:8px;padding:5px 12px;transition:opacity 1s';
   document.body.appendChild(d); setTimeout(() => { d.style.opacity = 0; }, 14000); return d;
 }
-function labelButton() { if (button) button.textContent = st.mode === 'city' ? 'Walk' : 'City view'; }
+function labelButton() { if (hintEl && st.mode === 'city') hintEl.style.opacity = 0;   // the walking hint is wrong over the city
+  if (button) button.textContent = st.mode === 'city' ? 'Walk' : 'City view'; }
 
 // ------------------------------------------------------------------ hooks for automated playtests
 function state() {
